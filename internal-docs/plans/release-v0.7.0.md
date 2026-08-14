@@ -17,13 +17,12 @@ Status: Complete
 - release install smoke 必须以当前 Bun 二进制运行，并将其目录传给下游 CLI 子进程，不能依赖 Windows 的命令包装器解析 shebang。
 - CLI 主模块判断必须使用 `pathToFileURL`，以兼容 Windows 绝对路径。
 - Windows release smoke 必须强制终止它创建的 Editor Bun 子进程，避免 watcher 锁定临时安装目录。
-- 本任务只准备和验证发布，不创建 tag、不推送远程、不触发 npm 发布。
+- 两个平台包完成首次手动发布并配置 Trusted Publisher 后，推送 `v0.7.0` tag 触发其余三个包的 Trusted Publishing 发布。
 
 ## Non-Goals
 
 - 不修改公开 API 或包版本。
 - 不创建 GitHub Release。
-- 不执行 npm publish。
 
 ## Public API / User-Facing Behavior
 
@@ -50,6 +49,8 @@ Status: Complete
 - 2026-08-14 通过 `bun run release:check`：25 个测试文件、297 项测试，以及 runtime、平台包、Editor、`create-pixifact` 构建、五包内容检查和真实 tarball 安装验收均通过。
 - 2026-08-14 `bun run release:status` 通过，确认没有会生成 `0.7.1` 的待消费 Changeset。
 - 2026-08-14 `git diff --check` 通过，五个公开包版本均为 `0.7.0`，本地没有 `v0.7.0` tag。
+- 2026-08-14 已手动发布两个 `@pixifact/platform-*` 包、配置 Trusted Publisher，并通过 `bun run release:publish` 推送 `v0.7.0`。
+- 2026-08-14 GitHub Actions `Publish npm packages` workflow 成功完成；npm registry 中五个包均为 `0.7.0`。
 
 ## Progress
 
@@ -60,10 +61,12 @@ Status: Complete
 - [x] 修复相对构建输出目录、CLI 路径和 Editor 文件监听的跨平台问题。
 - [x] 完成发布前完整检查。
 - [x] 完成发布准备变更。
+- [x] 发布两个 scoped 平台包并配置 Trusted Publisher。
+- [x] 推送 `v0.7.0` 并确认 GitHub Actions 与 npm registry 发布成功。
 
 ## Resume Protocol
 
-发布前必须先检查工作区干净。首次发布两个 scoped 平台包后配置 Trusted Publisher，再运行 `bun run release:publish`；不要重新运行 `release:version`。
+该版本已发布。下一版本按正常 Changesets 流程创建 changeset、运行 `release:version` 和 `release:check`，再运行 `release:publish`。
 
 ## Resume Notes
 
@@ -74,14 +77,13 @@ Done:
 - 已确认两个 `@pixifact/platform-*` 包尚未发布。
 - 已补齐版本提交之后三项代码修复的 changelog。
 - 已修复首次发布检查发现的跨平台阻塞项。
+- 已发布五个 `0.7.0` npm 包并确认 GitHub Actions 成功。
 
 Current State:
-- `0.7.0` 已通过发布前检查，尚未创建 tag 或发布 npm 包。
+- `0.7.0` 已发布，tag 为 `v0.7.0`。
 
 Currently Failing:
 - 无。
 
 Next:
-1. 手动发布 `@pixifact/platform-wechat@0.7.0` 和 `@pixifact/platform-douyin@0.7.0`。
-2. 为两个平台包配置 `publish.yml` 的 npm Trusted Publisher。
-3. 确认工作区干净后运行 `bun run release:publish` 推送 `v0.7.0`。
+1. 可选：在 GitHub Releases 创建 `v0.7.0` release，并使用本次 release record 作为说明。
