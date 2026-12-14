@@ -1,5 +1,18 @@
 # pixifact-cli
 
+## 0.22.0
+
+### Minor Changes
+
+- 59a992f: 新增 TapTap H5 构建目标与可选平台包。通过 `VITE_PLATFORM=taptap` 选择平台，复用 Web 入口和资源，产出可从子目录加载的 H5 页面。修复 CLI 构建意外包含开发调试代码的问题。
+
+  Editor 新增 NineImage 可视化切片编辑：原图支持切线拖拽、数值输入、缩放和平移；拉伸预览支持八方向尺寸手柄和宽高输入。应用时一次提交切片参数并支持撤销，取消不修改 Scene，预览尺寸不改变节点尺寸。
+
+### Patch Changes
+
+- Updated dependencies [59a992f]
+  - pixifact@0.22.0
+
 ## 0.21.1
 
 ### Patch Changes
