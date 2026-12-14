@@ -18,6 +18,7 @@ import {
     type SceneTemplateNode,
 } from 'pixifact/compiler';
 import {
+    isNativeMiniGamePlatform,
     loadPixifactEnv,
     pixifactBuildReporter,
     type PixifactBuildReport,
@@ -56,7 +57,7 @@ export class PixifactTargetError extends Error {
     }
 }
 
-export async function validatePixifactTarget(projectRootInput: string, mode: string) {
+export async function validatePixifactTarget(projectRootInput: string, mode: string, dev = false) {
     const projectRoot = await realpath(path.resolve(projectRootInput));
     const { platform } = loadPixifactEnv(projectRoot, mode);
     const config = parsePixifactProjectConfig(JSON.parse(await readFile(
@@ -64,7 +65,13 @@ export async function validatePixifactTarget(projectRootInput: string, mode: str
         'utf8',
     )));
     const diagnostics = await collectDiagnostics(projectRoot, config, platform);
-    const resolved = await resolveConfig({ root: projectRoot, mode, logLevel: 'silent' }, 'build', mode);
+    const defaultNodeEnv = dev && !isNativeMiniGamePlatform(platform) ? 'development' : 'production';
+    const resolved = await resolveConfig(
+        { root: projectRoot, mode, logLevel: 'silent' },
+        'build',
+        mode,
+        defaultNodeEnv,
+    );
     const pluginNames = new Set(resolved.plugins.map((plugin) => plugin.name));
     for (const name of [
         'pixifact-scenes',
@@ -117,11 +124,11 @@ export async function devPixifactTarget(
     mode: string,
     onEvent: (event: PixifactDevEvent) => void = () => undefined,
 ): Promise<PixifactDevSession> {
-    const validation = await validatePixifactTarget(projectRootInput, mode);
+    const validation = await validatePixifactTarget(projectRootInput, mode, true);
     if (validation.diagnostics.length > 0) {
         throw new PixifactTargetError('Pixifact target validation failed.', validation.diagnostics);
     }
-    if (validation.platform === 'web') {
+    if (!isNativeMiniGamePlatform(validation.platform)) {
         const server = await createServer({
             root: validation.projectRoot,
             mode,
@@ -134,8 +141,8 @@ export async function devPixifactTarget(
         await server.listen();
         return {
             close: () => server.close(),
-            initialReport: emptyReport('web', validation.resolved.build.outDir),
-            platform: 'web',
+            initialReport: emptyReport(validation.platform, validation.resolved.build.outDir),
+            platform: validation.platform,
             urls: server.resolvedUrls,
         };
     }
@@ -190,7 +197,10 @@ async function collectDiagnostics(
 ) {
     const diagnostics: PixifactTargetDiagnostic[] = [];
     await requireFile(projectRoot, 'src/main.ts', diagnostics, '应用入口 src/main.ts 不存在。');
-    if (platform !== 'web') {
+    if (platform === 'taptap') {
+        await requireFile(projectRoot, 'index.html', diagnostics, 'TapTap H5 入口 index.html 不存在。');
+    }
+    if (isNativeMiniGamePlatform(platform)) {
         await requireFile(projectRoot, `platforms/${platform}/game.json`, diagnostics, `${platform} game.json 不存在。`);
         await requireFile(
             projectRoot,
@@ -205,7 +215,7 @@ async function collectDiagnostics(
             diagnostics.push({ asset: `resources/${pack}`, message: `资源包 ${pack} 的目录不存在。` });
             continue;
         }
-        if (platform !== 'web') {
+        if (isNativeMiniGamePlatform(platform)) {
             for (const file of await collectFiles(root)) {
                 if (path.extname(file).toLowerCase() === '.svg') {
                     diagnostics.push({
@@ -221,11 +231,11 @@ async function collectDiagnostics(
             diagnostics.push({ asset: scene, message: 'Scene 文件不存在。' });
             continue;
         }
-        if (platform === 'web') continue;
+        if (!isNativeMiniGamePlatform(platform)) continue;
         const template = parseSceneTemplate(await readFile(path.join(projectRoot, scene), 'utf8'));
         await collectSceneDiagnostics(template.children, scene, '', projectRoot, platform, diagnostics);
     }
-    if (platform !== 'web') {
+    if (isNativeMiniGamePlatform(platform)) {
         const gameJsonPath = path.join(projectRoot, 'platforms', platform, 'game.json');
         if (await exists(gameJsonPath)) {
             const gameJson = JSON.parse(await readFile(gameJsonPath, 'utf8')) as Record<string, unknown>;
@@ -246,7 +256,7 @@ async function collectSceneDiagnostics(
     scene: string,
     parentPath: string,
     projectRoot: string,
-    platform: Exclude<PixifactPlatform, 'web'>,
+    platform: Extract<PixifactPlatform, 'wechat' | 'douyin'>,
     diagnostics: PixifactTargetDiagnostic[],
 ) {
     for (const [index, node] of nodes.entries()) {

@@ -20,7 +20,12 @@ import {
 } from '../project';
 import { compileScenes, generatedSceneAssetsFileName } from '../compiler/compileScenes';
 
-export type PixifactPlatform = 'web' | 'wechat' | 'douyin';
+type NativeMiniGamePlatform = 'wechat' | 'douyin';
+export type PixifactPlatform = 'web' | NativeMiniGamePlatform | 'taptap';
+
+export function isNativeMiniGamePlatform(platform: string | undefined): platform is NativeMiniGamePlatform {
+    return platform === 'wechat' || platform === 'douyin';
+}
 
 export interface PixifactPluginOptions {
     /** Code subpackage names mapped to project-relative TypeScript/JavaScript entries. */
@@ -39,7 +44,6 @@ export interface PixifactBuildReport {
 interface PlatformDescriptor {
     ecmascriptTarget: 'es2018' | 'es2020';
     mainPackageLimit(hasSubpackages: boolean): number | undefined;
-    module: string;
     subpackageProperty: 'subpackages' | 'subPackages';
     userAgent: string;
 }
@@ -65,18 +69,16 @@ interface PixifactPluginState {
 
 const totalPackageLimit = 20 * 1024 * 1024;
 const mainPackageLimit = 4 * 1024 * 1024;
-const descriptors: Record<Exclude<PixifactPlatform, 'web'>, PlatformDescriptor> = {
+const descriptors: Record<NativeMiniGamePlatform, PlatformDescriptor> = {
     wechat: {
         ecmascriptTarget: 'es2020',
         mainPackageLimit: () => mainPackageLimit,
-        module: '@pixifact/platform-wechat',
         subpackageProperty: 'subpackages',
         userAgent: 'WeChatMiniGame',
     },
     douyin: {
         ecmascriptTarget: 'es2018',
         mainPackageLimit: (hasSubpackages) => hasSubpackages ? mainPackageLimit : undefined,
-        module: '@pixifact/platform-douyin',
         subpackageProperty: 'subPackages',
         userAgent: 'DouyinMiniGame',
     },
@@ -106,11 +108,12 @@ function scenePlugin(state: PixifactPluginState, options: PixifactPluginOptions)
             await configureState(state, options, config, env);
             const projectRoot = required(state.projectRoot);
             const platform = required(state.platform);
-            const output = platform === 'web'
-                ? {}
-                : miniGameBuildConfig(projectRoot, platform, config, state.codePackages.size > 0);
+            const output = isNativeMiniGamePlatform(platform)
+                ? miniGameBuildConfig(projectRoot, platform, config, state.codePackages.size > 0)
+                : {};
             return {
                 ...output,
+                ...(platform === 'taptap' ? { base: './' } : {}),
                 root: projectRoot,
                 resolve: {
                     dedupe: config.resolve?.dedupe?.includes('pixi.js') ? [] : ['pixi.js'],
@@ -155,7 +158,7 @@ function platformPlugin(state: PixifactPluginState): Plugin {
         load(id) {
             if (id !== virtualPlatformId) return undefined;
             const platform = required(state.platform);
-            const module = platform === 'web' ? 'pixifact/platform/web' : descriptors[platform].module;
+            const module = platform === 'web' ? 'pixifact/platform/web' : `@pixifact/platform-${platform}`;
             return `export { createApplication } from ${JSON.stringify(module)};`;
         },
     };
@@ -183,16 +186,16 @@ function resourcePlugin(state: PixifactPluginState): Plugin {
             const platform = required(state.platform);
             for (const asset of await required(state.prepared)) {
                 if (!asset.pack || asset.remoteBaseUrl) continue;
-                const fileName = platform === 'web'
-                    ? asset.logicalPath
-                    : path.posix.join('subpackages', asset.pack, required(asset.relativePath));
+                const fileName = isNativeMiniGamePlatform(platform)
+                    ? path.posix.join('subpackages', asset.pack, required(asset.relativePath))
+                    : asset.logicalPath;
                 this.emitFile({
                     type: 'asset',
                     fileName,
                     source: await readFile(asset.absolutePath),
                 });
             }
-            if (platform !== 'web') {
+            if (isNativeMiniGamePlatform(platform)) {
                 for (const pack of localPacks(required(state.config))) {
                     if (state.codePackages.has(pack)) continue;
                     this.emitFile({
@@ -212,7 +215,7 @@ function codePackagesPlugin(state: PixifactPluginState): Plugin {
         apply: 'build',
         enforce: 'post',
         async buildStart(input) {
-            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            if (!isNativeMiniGamePlatform(state.platform) || state.codePackages.size === 0) return;
             const entries = typeof input.input === 'string' ? [input.input]
                 : Array.isArray(input.input) ? input.input : Object.values(input.input);
             const entryIds = await Promise.all(entries.map(async entry => (await this.resolve(entry))?.id));
@@ -235,7 +238,7 @@ function codePackagesPlugin(state: PixifactPluginState): Plugin {
             ].join('\n');
         },
         async transform(code, id) {
-            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            if (!isNativeMiniGamePlatform(state.platform) || state.codePackages.size === 0) return;
             // Native require() loads chunks. Vite's browser preload/error helper
             // would otherwise access Event/window and mask module exceptions.
             if (id === '\0vite/preload-helper.js') {
@@ -278,7 +281,7 @@ function codePackagesPlugin(state: PixifactPluginState): Plugin {
             return { code: transformed.toString(), map: transformed.generateMap({ source: id, includeContent: true, hires: true }) };
         },
         buildEnd(error) {
-            if (error || state.platform === 'web' || state.codePackages.size === 0) return;
+            if (error || !isNativeMiniGamePlatform(state.platform) || state.codePackages.size === 0) return;
             const packagesById = new Map([...state.codePackages].map(([name, id]) => [id, name]));
             for (const root of this.getModuleIds()) {
                 if (!this.getModuleInfo(root)?.isEntry) continue;
@@ -299,7 +302,7 @@ function codePackagesPlugin(state: PixifactPluginState): Plugin {
             }
         },
         generateBundle(_options, bundle) {
-            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            if (!isNativeMiniGamePlatform(state.platform) || state.codePackages.size === 0) return;
             for (const chunk of Object.values(bundle)) {
                 if (chunk.type !== 'chunk') continue;
                 const owner = chunk.fileName.match(/^subpackages\/([^/]+)\//)?.[1];
@@ -319,7 +322,7 @@ function miniGamePlugin(state: PixifactPluginState): Plugin {
         name: 'pixifact-minigame',
         async buildStart() {
             const platform = required(state.platform);
-            if (platform === 'web') return;
+            if (!isNativeMiniGamePlatform(platform)) return;
             await required(state.prepared);
             const projectRoot = required(state.projectRoot);
             const configDir = path.join(projectRoot, 'platforms', platform);
@@ -353,7 +356,7 @@ function miniGamePlugin(state: PixifactPluginState): Plugin {
         },
         generateBundle(_options, bundle) {
             const platform = required(state.platform);
-            if (platform === 'web') return;
+            if (!isNativeMiniGamePlatform(platform)) return;
             enforcePackageLimits(createBuildReport(platform, required(state.resolved).build.outDir, bundle));
         },
     };
@@ -375,16 +378,17 @@ export function pixifactBuildReporter(
     };
 }
 
-export function loadPixifactEnv(projectRoot: string, mode: string) {
+export function loadPixifactEnv(projectRoot: string, mode: string): { env: Record<string, string>; platform: PixifactPlatform } {
     const env = loadEnv(mode, projectRoot, 'VITE_');
     const platform = env.VITE_PLATFORM;
-    if (platform !== 'web' && platform !== 'wechat' && platform !== 'douyin') {
-        throw new Error('VITE_PLATFORM must be web, wechat, or douyin.');
+    if (platform === 'web' || platform === 'taptap') return { env, platform };
+    if (!isNativeMiniGamePlatform(platform)) {
+        throw new Error('VITE_PLATFORM must be web, wechat, douyin, or taptap.');
     }
-    if (platform !== 'web' && !env.VITE_APP_ID) {
+    if (!env.VITE_APP_ID) {
         throw new Error(`VITE_APP_ID is required for the ${platform} platform.`);
     }
-    return { env, platform: platform as PixifactPlatform };
+    return { env, platform };
 }
 
 async function configureState(
@@ -422,7 +426,7 @@ async function configureState(
 
 function miniGameBuildConfig(
     projectRoot: string,
-    platform: Exclude<PixifactPlatform, 'web'>,
+    platform: NativeMiniGamePlatform,
     config: UserConfig,
     hasCodePackages: boolean,
 ): UserConfig {
@@ -514,15 +518,14 @@ function assetsModuleSource(state: PixifactPluginState, assets: PreparedAsset[])
                 `${asset.remoteBaseUrl}/${required(asset.relativePath)}`,
             ));
         } else if (asset.pack) {
-            if (platform === 'web' && resolved.command === 'serve') {
+            if (isNativeMiniGamePlatform(platform)) {
+                sourceByPath.set(asset.logicalPath, JSON.stringify(path.posix.join(
+                    'subpackages', asset.pack, required(asset.relativePath),
+                )));
+            } else if (resolved.command === 'serve') {
                 sourceByPath.set(asset.logicalPath, JSON.stringify(viteFileImport(asset.absolutePath)));
             } else {
-                const output = platform === 'web'
-                    ? asset.logicalPath
-                    : path.posix.join('subpackages', asset.pack, required(asset.relativePath));
-                sourceByPath.set(asset.logicalPath, platform === 'web'
-                    ? `import.meta.env.BASE_URL + ${JSON.stringify(output)}`
-                    : JSON.stringify(output));
+                sourceByPath.set(asset.logicalPath, `import.meta.env.BASE_URL + ${JSON.stringify(asset.logicalPath)}`);
             }
         } else {
             const identifier = `__pixifactAsset${imports.length + 1}`;
@@ -558,7 +561,7 @@ function watchedFiles(state: PixifactPluginState, assets: PreparedAsset[]) {
         ...assets.map((asset) => asset.absolutePath),
     ];
     const platform = required(state.platform);
-    if (platform !== 'web') {
+    if (isNativeMiniGamePlatform(platform)) {
         files.push(
             path.join(projectRoot, 'platforms', platform, 'game.json'),
             path.join(projectRoot, 'platforms', platform, 'project.config.json'),
@@ -592,7 +595,7 @@ function createBuildReport(
 }
 
 function enforcePackageLimits(report: PixifactBuildReport) {
-    if (report.platform === 'web') return;
+    if (!isNativeMiniGamePlatform(report.platform)) return;
     const descriptor = descriptors[report.platform];
     const limit = descriptor.mainPackageLimit(Object.keys(report.subpackages).length > 0);
     if (limit !== undefined && report.mainPackageBytes > limit) {

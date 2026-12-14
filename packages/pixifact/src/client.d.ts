@@ -17,7 +17,7 @@ declare module 'pixifact:assets' {
 
 interface ImportMetaEnv {
     readonly VITE_APP_ID?: string;
-    readonly VITE_PLATFORM: 'web' | 'wechat' | 'douyin';
+    readonly VITE_PLATFORM: 'web' | 'wechat' | 'douyin' | 'taptap';
 }
 
 interface ImportMeta {

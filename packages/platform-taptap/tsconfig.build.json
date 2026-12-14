@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "paths": { "pixifact/platform/web": ["../pixifact/dist/platform/web/index.d.ts"] }
+  },
+  "include": ["src/**/*.ts"]
+}

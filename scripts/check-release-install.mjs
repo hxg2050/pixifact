@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const multiPlatformSampleRoot = 'sample-projects/wechat-minigame-demo';
+const taptapSampleRoot = 'sample-projects/star-game-demo';
 
 function commandEnv(env = process.env) {
     const currentPath = env.PATH ?? env.Path ?? '';
@@ -83,6 +84,7 @@ async function configurePackedProject(projectRoot, artifacts, platformNames = []
     packageJson.dependencies.pixifact = `file:${artifacts.pixifact}`;
     delete packageJson.dependencies['@pixifact/platform-wechat'];
     delete packageJson.dependencies['@pixifact/platform-douyin'];
+    delete packageJson.dependencies['@pixifact/platform-taptap'];
     for (const platformName of platformNames) {
         packageJson.dependencies[`@pixifact/platform-${platformName}`] = `file:${artifacts[platformName]}`;
     }
@@ -261,6 +263,7 @@ try {
     const cliTarball = packPackage('packages/pixifact-cli', artifactsRoot);
     const wechatTarball = packPackage('packages/platform-wechat', artifactsRoot);
     const douyinTarball = packPackage('packages/platform-douyin', artifactsRoot);
+    const taptapTarball = packPackage('packages/platform-taptap', artifactsRoot);
     const scaffoldTarball = packPackage('packages/create-pixifact', artifactsRoot);
     const threeTarball = packPackage('packages/three', artifactsRoot);
     const artifacts = {
@@ -268,6 +271,7 @@ try {
         cli: cliTarball,
         wechat: wechatTarball,
         douyin: douyinTarball,
+        taptap: taptapTarball,
     };
 
     await verifyScaffold(temporaryRoot, scaffoldTarball, artifacts);
@@ -305,6 +309,20 @@ try {
         if (platformNames.includes('douyin')) {
             await verifyMiniGameBuild(isolatedRoot, 'douyin', 'WeChatMiniGame');
         }
+    }
+
+    const taptapRoot = path.join(temporaryRoot, 'taptap-h5');
+    await mkdir(taptapRoot, { recursive: true });
+    await copyProject(taptapSampleRoot, taptapRoot);
+    await configurePackedProject(taptapRoot, artifacts, ['taptap']);
+    run('bun', ['install'], { cwd: taptapRoot });
+    run('bun', ['run', 'pixifact', 'validate', '--mode', 'taptap'], { cwd: taptapRoot, silent: true });
+    run('bun', ['run', 'pixifact', 'build', '--mode', 'taptap'], { cwd: taptapRoot });
+    const taptapOutput = path.join(taptapRoot, 'dist', 'taptap');
+    const taptapHtml = await readFile(path.join(taptapOutput, 'index.html'), 'utf8');
+    if (!taptapHtml.includes('src="./assets/')
+        || !await exists(path.join(taptapOutput, 'resources', 'demo-level', 'level.json'))) {
+        throw new Error('TapTap H5 bundle must use a relative entry and include local resources.');
     }
 
     const threeRoot = path.join(temporaryRoot, 'three-demo');

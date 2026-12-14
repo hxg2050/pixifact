@@ -139,7 +139,7 @@ describe('Pixifact CLI', () => {
         expect(result.stdout).toBe('');
         expect(result.stderr.match(/Listening:/g)).toHaveLength(1);
         expect(new URL(result.stderr.match(/ws:\/\/[^\s]+/)[0]).hostname).toBe(host);
-        expect(result.stderr).toContain('VITE_PLATFORM must be web, wechat, or douyin.');
+        expect(result.stderr).toContain('VITE_PLATFORM must be web, wechat, douyin, or taptap.');
     });
 
     it.each([['--help'], ['dev', '--help']])('prints help without starting Inspector for %j', async (...args) => {
@@ -324,15 +324,28 @@ describe('Pixifact CLI', () => {
 
     it('uses production by default and passes arbitrary Vite modes through', async () => {
         const projectRoot = createViteTargetProject();
+        fs.appendFileSync(path.join(projectRoot, 'src', 'main.ts'),
+            "if (import.meta.env.DEV) console.info('debug-only-runtime');\n");
+        vi.stubEnv('NODE_ENV', undefined);
+        try {
+            const validated = await runCli(['validate', '--project-root', projectRoot]);
+            const built = await runCli(['build', '--mode', 'game1', '--project-root', projectRoot]);
 
-        const validated = await runCli(['validate', '--project-root', projectRoot]);
-        const built = await runCli(['build', '--mode', 'game1', '--project-root', projectRoot]);
-
-        expect(validated.exitCode).toBe(0);
-        expect(validated.json).toMatchObject({ mode: 'production', platform: 'web' });
-        expect(built.exitCode, JSON.stringify(built.json)).toBe(0);
-        expect(built.json).toMatchObject({ mode: 'game1', platform: 'web' });
-        expect(fs.existsSync(path.join(projectRoot, 'dist', 'web', 'index.html'))).toBe(true);
+            expect(validated.exitCode, JSON.stringify(validated.json)).toBe(0);
+            expect(validated.json).toMatchObject({ mode: 'production', platform: 'web' });
+            expect(built.exitCode, JSON.stringify(built.json)).toBe(0);
+            expect(built.json).toMatchObject({ mode: 'game1', platform: 'web' });
+            const outDir = path.join(projectRoot, 'dist', 'web');
+            expect(fs.existsSync(path.join(outDir, 'index.html'))).toBe(true);
+            const assets = path.join(outDir, 'assets');
+            const js = fs.readdirSync(assets).filter((file) => file.endsWith('.js'));
+            expect(js.length).toBeGreaterThan(0);
+            for (const file of js) {
+                expect(fs.readFileSync(path.join(assets, file), 'utf8')).not.toContain('debug-only-runtime');
+            }
+        } finally {
+            vi.unstubAllEnvs();
+        }
     }, 30_000);
 
     it('uses development as the default dev mode', async () => {
@@ -342,7 +355,7 @@ describe('Pixifact CLI', () => {
         const result = await runCli(['dev', '--project-root', projectRoot]);
 
         expect(result.exitCode).toBe(1);
-        expect(result.json.error).toBe('VITE_PLATFORM must be web, wechat, or douyin.');
+        expect(result.json.error).toBe('VITE_PLATFORM must be web, wechat, douyin, or taptap.');
     });
 
     it.each([undefined, '127.0.0.1'])('serves Web dev on the default LAN host or configured host %s and reports URLs', async (host) => {
@@ -379,7 +392,21 @@ describe('Pixifact CLI', () => {
         }
     });
 
-    it('requires VITE_APP_ID only for mini game modes', async () => {
+    it('validates TapTap H5 with an HTML entry and the optional platform package', async () => {
+        const projectRoot = createViteTargetProject();
+        fs.writeFileSync(path.join(projectRoot, '.env.taptap'), 'VITE_PLATFORM=taptap\n');
+        fs.unlinkSync(path.join(projectRoot, 'index.html'));
+
+        const result = await runCli(['validate', '--mode', 'taptap', '--project-root', projectRoot]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.json.diagnostics, JSON.stringify(result.json)).toEqual([
+            { asset: 'index.html', message: 'TapTap H5 入口 index.html 不存在。' },
+            { message: '缺少 @pixifact/platform-taptap；请运行 bun add @pixifact/platform-taptap。' },
+        ]);
+    });
+
+    it('requires VITE_APP_ID for native mini game modes', async () => {
         const projectRoot = createViteTargetProject();
         fs.writeFileSync(path.join(projectRoot, '.env.wechat'), 'VITE_PLATFORM=wechat\n');
 

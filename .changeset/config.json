@@ -9,6 +9,7 @@
       "create-pixifact",
       "@pixifact/platform-wechat",
       "@pixifact/platform-douyin",
+      "@pixifact/platform-taptap",
       "@pixifact/three"
     ]
   ],

@@ -1,15 +1,16 @@
 # npm Publishing
 
-Pixifact 发布清单包含六个公开 npm 包：
+Pixifact 的下一版发布清单包含七个 npm 包。
 
 - `pixifact`
 - `@pixifact/platform-wechat`
 - `@pixifact/platform-douyin`
+- `@pixifact/platform-taptap`（待首次发布）
 - `@pixifact/three`
 - `pixifact-cli`
 - `create-pixifact`
 
-发布顺序是 `pixifact` -> 两个平台包 -> `@pixifact/three` -> `pixifact-cli` -> `create-pixifact`。仓库使用 Changesets 管版本和 changelog，使用 GitHub Actions Trusted Publishing 发布 npm 包。`@pixifact/three` 已随 `0.20.0` 完成首次公开发布。
+发布顺序是 `pixifact` -> 三个平台包 -> `@pixifact/three` -> `pixifact-cli` -> `create-pixifact`。仓库使用 Changesets 管版本和 changelog，使用 GitHub Actions Trusted Publishing 发布 npm 包。`@pixifact/three` 已随 `0.20.0` 完成首次公开发布。
 
 ## 当前发布状态
 
@@ -50,7 +51,7 @@ npm 新建的 Trusted Publisher 配置必须在 2 天内完成首次成功发布
 bun run changeset
 ```
 
-按提示选择包和 semver 类型。当前六个发布包在 `.changeset/config.json` 中配置为 fixed group，因此会保持同版本发布：`pixifact`、`pixifact-cli`、`create-pixifact`、`@pixifact/platform-wechat`、`@pixifact/platform-douyin` 和 `@pixifact/three`。
+按提示选择包和 semver 类型。发布清单中的七个包在 `.changeset/config.json` 中配置为 fixed group，会保持同版本发布。
 
 ## 准备发布
 
@@ -63,7 +64,7 @@ bun run release:version
 这个命令会：
 
 - 执行 `changeset version`
-- 更新六个发布包版本
+- 更新七个发布包版本
 - 更新 `CHANGELOG.md`
 - 删除已消费的 changeset 文件
 - 同步 `packages/create-pixifact/templates/minimal/package.json` 和 `templates/game/package.json` 中的 `pixifact` / `pixifact-cli` 版本
@@ -106,10 +107,10 @@ git commit -m "Release vX.Y.Z"
 - `bun run build`
 - `bun run editor:frontend:build`
 - `packages/create-pixifact` build
-- 六个发布包的 `npm pack --dry-run --json`
+- 七个发布包的 `npm pack --dry-run --json`
 - 当前 `create-pixifact` tarball 在仓库外生成 Git 仓库和完整项目 skill；`pixifact` / `pixifact-cli` tarball 的安装、CLI、构建和 Editor 启动冒烟
-- Three 示例使用六包 tarball 在仓库外安装，并构建 Web / 微信 / 抖音
-- 六个包的 npm Trusted Publishing（新包首次发布需先配置）
+- Three 示例从 tarball 安装并构建 Web / 微信 / 抖音，追星九宫格示例从 tarball 安装并构建 TapTap H5
+- 七个包的 npm Trusted Publishing（新包首次发布需先配置）
 
 ## 触发发布
 
@@ -119,7 +120,7 @@ git commit -m "Release vX.Y.Z"
 bun run release:publish
 ```
 
-脚本会读取六个发布包版本，确认版本一致，然后：
+脚本会读取七个发布包版本，确认版本一致，然后：
 
 - 创建 `vX.Y.Z` tag
 - 向当前 `main` 分支配置的 upstream remote push `main`
@@ -135,6 +136,7 @@ bun run release:publish
 npm view pixifact version --registry https://registry.npmjs.org/
 npm view @pixifact/platform-wechat version --registry https://registry.npmjs.org/
 npm view @pixifact/platform-douyin version --registry https://registry.npmjs.org/
+npm view @pixifact/platform-taptap version --registry https://registry.npmjs.org/
 npm view @pixifact/three version --registry https://registry.npmjs.org/
 npm view pixifact-cli version --registry https://registry.npmjs.org/
 npm view create-pixifact version --registry https://registry.npmjs.org/

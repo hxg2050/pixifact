@@ -8,6 +8,7 @@ const pixifactSrc = fileURLToPath(new URL('../../packages/pixifact/src', import.
 export default defineConfig({
     resolve: {
         alias: [
+            { find: '@pixifact/platform-taptap', replacement: fileURLToPath(new URL('../../packages/platform-taptap/src/index.ts', import.meta.url)) },
             { find: /^pixifact\/(.+)$/, replacement: `${pixifactSrc}/$1` },
             { find: 'pixifact', replacement: `${pixifactSrc}/index.ts` },
         ],

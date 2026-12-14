@@ -12,6 +12,7 @@ import {
     pixifact,
     pixifactBuildReporter,
     type PixifactBuildReport,
+    type PixifactPlatform,
 } from 'pixifact/compiler-node';
 
 const roots: string[] = [];
@@ -71,6 +72,7 @@ async function createProject() {
         '',
     ].join('\n'));
     await writeFile(path.join(root, '.env.web'), 'VITE_PLATFORM=web\n');
+    await writeFile(path.join(root, '.env.taptap'), 'VITE_PLATFORM=taptap\n');
     await writeFile(path.join(root, '.env.wechat'), 'VITE_PLATFORM=wechat\nVITE_APP_ID=wx-app-id\n');
     await writeFile(path.join(root, '.env.douyin'), 'VITE_PLATFORM=douyin\nVITE_APP_ID=tt-app-id\n');
     await writeFile(path.join(root, 'bunfig.toml'), 'env = false\n');
@@ -85,6 +87,10 @@ async function createProject() {
 
 function aliases() {
     return [
+        {
+            find: '@pixifact/platform-taptap',
+            replacement: path.join(repositoryRoot, 'packages/platform-taptap/src/index.ts'),
+        },
         {
             find: '@pixifact/platform-wechat',
             replacement: path.join(repositoryRoot, 'packages/platform-wechat/src/index.ts'),
@@ -108,7 +114,7 @@ function aliases() {
     ];
 }
 
-async function buildMode(root: string, mode: 'web' | 'wechat' | 'douyin', codePackages?: Record<string, string>) {
+async function buildMode(root: string, mode: PixifactPlatform, codePackages?: Record<string, string>) {
     let dedupe: string[] = [];
     let target: string | string[] | false = false;
     let report: PixifactBuildReport | undefined;
@@ -266,6 +272,22 @@ afterEach(async () => {
 });
 
 describe('unified Vite platform build', () => {
+    it('builds TapTap H5 with relative URLs and browser-loaded resource packs', async () => {
+        const root = await createProject();
+        expect(loadPixifactEnv(root, 'taptap').platform).toBe('taptap');
+        const result = await buildMode(root, 'taptap');
+        expect(result.report).toMatchObject({ platform: 'taptap', subpackages: {} });
+        expect(result.files).toEqual(expect.arrayContaining(['index.html', 'resources/local/config.json']));
+        expect(result.files).not.toContain('game.js');
+        expect(result.files).not.toContain('game.json');
+        expect(result.files).not.toContain('project.config.json');
+        expect(result.source).not.toMatch(/WeChatMiniGame|DouyinMiniGame/);
+        expect(result.source).toMatch(/\.\/resources\/local\/config\.json/);
+        expect(result.source).toContain('https://cdn.example.com/game/config.json');
+        const html = await readFile(path.join(result.output, 'index.html'), 'utf8');
+        expect(html).toMatch(/src="\.\/assets\/[^"\s]+\.js"/);
+    });
+
     it.each(['wechat', 'douyin'] as const)('loads %s code packages lazily with shared exports and retryable downloads', async (platform) => {
         const root = await createCodeProject();
         const result = await buildMode(root, platform, { local: 'src/game.ts', extra: 'src/extra.ts' });
@@ -467,8 +489,8 @@ describe('unified Vite platform build', () => {
         await writeFile(path.join(root, '.env.missing'), 'VITE_APP_ID=unused\n');
         await writeFile(path.join(root, '.env.invalid'), 'VITE_PLATFORM=ios\n');
         await writeFile(path.join(root, '.env.web-app-id'), 'VITE_PLATFORM=web\nVITE_APP_ID=ignored\n');
-        expect(() => loadPixifactEnv(root, 'missing')).toThrow('VITE_PLATFORM must be web, wechat, or douyin.');
-        expect(() => loadPixifactEnv(root, 'invalid')).toThrow('VITE_PLATFORM must be web, wechat, or douyin.');
+        expect(() => loadPixifactEnv(root, 'missing')).toThrow('VITE_PLATFORM must be web, wechat, douyin, or taptap.');
+        expect(() => loadPixifactEnv(root, 'invalid')).toThrow('VITE_PLATFORM must be web, wechat, douyin, or taptap.');
         expect(loadPixifactEnv(root, 'web-app-id')).toMatchObject({
             platform: 'web',
             env: { VITE_APP_ID: 'ignored' },

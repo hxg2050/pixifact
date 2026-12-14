@@ -5,6 +5,9 @@ export function hintForCommandError(error: string) {
     if (error.includes('@pixifact/platform-douyin')) {
         return 'Install the Douyin platform package with: bun add @pixifact/platform-douyin';
     }
+    if (error.includes('@pixifact/platform-taptap')) {
+        return 'Install the TapTap H5 platform package with: bun add @pixifact/platform-taptap';
+    }
     if (error.includes('inside projectRoot')) {
         return 'Use a project-relative scene path that stays inside projectRoot.';
     }

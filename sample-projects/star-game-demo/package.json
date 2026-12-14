@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "bun ../../packages/pixifact-cli/src/pixifact-cli.ts dev --mode web --project-root .",
+    "build:taptap": "bun ../../packages/pixifact-cli/src/pixifact-cli.ts build --mode taptap --project-root .",
     "scene:validate": "bun ../../packages/pixifact-cli/src/pixifact-cli.ts scene validate --all --project-root ."
   },
   "dependencies": {
+    "@pixifact/platform-taptap": "workspace:*",
     "pixi.js": "8.22.0",
     "pixifact": "workspace:*"
   },

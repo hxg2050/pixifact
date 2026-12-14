@@ -27,7 +27,7 @@
     },
     "packages/create-pixifact": {
       "name": "create-pixifact",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "bin": {
         "create-pixifact": "dist/index.js",
       },
@@ -38,7 +38,7 @@
     },
     "packages/pixifact": {
       "name": "pixifact",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "dependencies": {
         "magic-string": "^1.4.5",
         "typescript": "7.1.0-beta",
@@ -53,38 +53,46 @@
     },
     "packages/pixifact-cli": {
       "name": "pixifact-cli",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "bin": {
         "pixifact": "src/pixifact-cli.ts",
       },
       "dependencies": {
-        "pixifact": "^0.21.0",
+        "pixifact": "^0.21.1",
         "playwright": "1.65.0",
         "vite": "^8.3.6",
       },
     },
     "packages/platform-douyin": {
       "name": "@pixifact/platform-douyin",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "peerDependencies": {
         "pixi.js": ">=8.3.0",
-        "pixifact": ">=0.21.0 <1",
+        "pixifact": ">=0.21.1 <1",
+      },
+    },
+    "packages/platform-taptap": {
+      "name": "@pixifact/platform-taptap",
+      "version": "0.21.1",
+      "peerDependencies": {
+        "pixi.js": ">=8.3.0",
+        "pixifact": ">=0.21.1 <1",
       },
     },
     "packages/platform-wechat": {
       "name": "@pixifact/platform-wechat",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "peerDependencies": {
         "pixi.js": ">=8.3.0",
-        "pixifact": ">=0.21.0 <1",
+        "pixifact": ">=0.21.1 <1",
       },
     },
     "packages/three": {
       "name": "@pixifact/three",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "peerDependencies": {
         "pixi.js": ">=8.22.0 <9",
-        "pixifact": ">=0.21.0 <1",
+        "pixifact": ">=0.21.1 <1",
         "three": ">=0.187.0 <0.188.0",
         "vite": ">=8.3.6 <9",
       },
@@ -93,6 +101,7 @@
       "name": "pixifact-star-game-demo",
       "version": "0.1.0",
       "dependencies": {
+        "@pixifact/platform-taptap": "workspace:*",
         "pixi.js": "8.22.0",
         "pixifact": "workspace:*",
       },
@@ -264,6 +273,8 @@
     "@pixi/colord": ["@pixi/colord@2.9.6", "https://registry.npmmirror.com/@pixi/colord/-/colord-2.9.6.tgz", {}, "sha512-nezytU2pw587fQstUu1AsJZDVEynjskwOL+kibwcdxsMBFqPsFFNA7xl0ii/gXuDi6M0xj3mfRJj8pBSc2jCfA=="],
 
     "@pixifact/platform-douyin": ["@pixifact/platform-douyin@workspace:packages/platform-douyin"],
+
+    "@pixifact/platform-taptap": ["@pixifact/platform-taptap@workspace:packages/platform-taptap"],
 
     "@pixifact/platform-wechat": ["@pixifact/platform-wechat@workspace:packages/platform-wechat"],
 
