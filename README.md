@@ -161,6 +161,7 @@ PixiJS 原生 `Container` 语义保持不变，尤其是 `width` / `height` 的 
 - 画布显示 Scene 设计尺寸与缩放比例；Inspector 将变换、布局、节点属性和低频显示属性分组，布局控制的字段会提示对应约束。
 - 结构变化只替换 Scene 预览 root，Pixi Application 和 Canvas 保持长驻。
 - Inspector 输入时原地更新运行时节点，不重建 Pixi Application 或 Canvas。
+- 单选 NineImage 后可从 Inspector 打开“编辑九宫格”，在原图上拖动四条切线并实时预览拉伸效果；点击“应用”一次提交，支持 Undo / Redo，取消不修改 Scene。
 - Inspector 失焦或按 Enter 后提交当前编辑；默认显示“未保存”，通过顶部“保存”或 Ctrl/Cmd+S 写回 `.scene`。
 - 左侧栏底部“设置”可开启自动保存；设置保存在当前项目的 Editor UI 状态中，默认关闭。开启时会保存已有未保存修改，此后编辑和 Undo / Redo 会自动写回。
 - 一个 Editor 可打开多个 Scene 标签；切换时各自保留未保存修改、Undo / Redo、选择和画布视图。关闭未保存标签时可保存、放弃或取消；刷新页面会提示未保存修改。

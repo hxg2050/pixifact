@@ -123,6 +123,8 @@ pixifact editor
 
 When maintaining this repository, run `bun run editor`; it builds the Vue frontend, starts a local Bun service bound to `127.0.0.1`, and opens the system browser. The hierarchy can add, duplicate, delete, reorder, and reparent nodes by dragging the node row, with Undo / Redo support. Structural changes replace only the Scene preview root while the Pixi Application and Canvas remain alive. Inspector input updates runtime nodes immediately; blur or Enter commits the edit in memory. Save the versioned `.scene` file with the top bar Save button or Ctrl/Cmd+S. Automatic saving is off by default and can be enabled from Settings at the bottom of the left sidebar. The setting is stored in the current project's Editor UI state. Unsaved changes block Scene navigation and refresh, and closing the page prompts before discarding them.
 
+Select one NineImage and open the slice editor from the Inspector to drag four guides over the original image and preview stretching. Apply commits all changed borders as one undoable edit; Cancel leaves the Scene unchanged.
+
 ## CLI
 
 The CLI is the primary entry point for external agents operating on Pixifact projects. Pixifact does not treat built-in chat or a built-in model service as the main AI path.

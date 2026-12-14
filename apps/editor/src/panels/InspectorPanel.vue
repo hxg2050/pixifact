@@ -12,6 +12,7 @@ import {
     pixiSceneLayoutProps,
     pixiSceneNodeDefaults,
     pixiSceneNodePropKeys,
+    pixiSceneNineSliceProps,
     pixiSceneTransformProps,
     resolveSceneReference,
     sceneNativeEventNames,
@@ -23,10 +24,13 @@ import {
     type SceneTemplateScalarValue,
     type SceneTemplateValue,
 } from 'pixifact/compiler';
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import type { SceneDocument } from '../document/SceneDocument';
 import type { SceneCanvasLayoutFrame } from '../preview/sceneCanvasGeometry';
 import { findSceneNodeByLocator, type EditorSceneAsset } from '../document/sceneTree';
+import NineImageSliceDialog from '../components/NineImageSliceDialog.vue';
+import type { CompilerScenePreviewCache } from '../preview/compilerSceneRuntimePreview';
+import type { ProjectFileTreeNode } from '../services/projectFileTree';
 
 interface InspectorField {
     binding?: SceneTemplateBindingValue;
@@ -131,6 +135,8 @@ function isLayoutControlled(props: Record<string, SceneTemplateValue>, key: stri
 const props = defineProps<{
     document?: SceneDocument;
     draggedAsset?: EditorSceneAsset;
+    previewCache?: CompilerScenePreviewCache;
+    projectTree?: ProjectFileTreeNode;
     revision: number;
     readLayoutFrame?: (locator: string) => SceneCanvasLayoutFrame | undefined;
     sceneDefaults?: Record<string, Record<string, SceneTemplateValue>>;
@@ -166,6 +172,58 @@ const selectedNodes = computed(() => {
         : [];
 });
 const isMulti = computed(() => selectedNodes.value.length > 1);
+type SliceValues = Record<typeof pixiSceneNineSliceProps[number], number>;
+const sliceEditor = shallowRef<{ document: SceneDocument; locator: string; source: string; slices: SliceValues }>();
+const isNineImage = computed(() => selectedNode.value?.kind === 'pixi' && selectedNode.value.type === 'NineImage');
+const sliceEditorDisabled = computed(() => {
+    if (isMulti.value) return '请只选择一个 NineImage';
+    const node = selectedNode.value;
+    if (!node || node.kind !== 'pixi') return '请选择 NineImage';
+    if (['texture', ...pixiSceneNineSliceProps].some((key) => isSceneTemplateBindingValue(node.props[key]))) {
+        return '图片或切片参数含 Prop 绑定，请先解除绑定';
+    }
+    if (!node.props.texture) return '请先设置图片';
+    if (!props.previewCache || !props.projectTree) return '预览资源尚未就绪';
+    return '';
+});
+
+function openSliceEditor() {
+    if (sliceEditorDisabled.value) return;
+    const node = selectedNode.value!;
+    if (node.kind !== 'pixi') return;
+    sliceEditor.value = {
+        document: props.document!, locator: props.selected!, source: node.props.texture as string,
+        slices: Object.fromEntries(pixiSceneNineSliceProps.map((key) => [key, fields.value.find((field) => field.key === key)!.value])) as SliceValues,
+    };
+}
+
+async function applySlices(slices: SliceValues) {
+    const session = sliceEditor.value!;
+    sliceEditor.value = undefined;
+    const commands: CompilerSceneCommand[] = pixiSceneNineSliceProps.flatMap((prop) => session.slices[prop] === slices[prop]
+        ? [] : [{ op: 'setNodeProp', node: session.locator, prop, value: slices[prop] }]);
+    if (!commands.length) return;
+    error.message = '';
+    try {
+        await session.document.commitCommand({ op: 'batch', commands });
+    } catch (cause) {
+        error.message = cause instanceof Error ? cause.message : String(cause);
+    }
+}
+
+function invalidateAsset(path: string) {
+    if (sliceEditor.value && [sliceEditor.value.source, sliceEditor.value.document.path].includes(path)) sliceEditor.value = undefined;
+}
+defineExpose({ invalidateAsset });
+
+watch([() => props.document, () => props.selected, () => props.selections, () => props.projectTree, () => props.sceneInterfaces], () => {
+    sliceEditor.value = undefined;
+});
+watch(() => props.document, (document, _, onCleanup) => {
+    if (document) onCleanup(document.subscribe((event) => {
+        if (event.type === 'commandApplied') sliceEditor.value = undefined;
+    }));
+}, { immediate: true });
 const layoutTargets = computed(() => {
     void props.revision;
     return isRoot.value && props.document
@@ -795,6 +853,10 @@ async function dropAsset(field: InspectorField) {
         :open="section.key !== 'display'"
       >
         <summary class="inspector-section-title">{{ section.title }}</summary>
+        <div v-if="section.key === 'node' && isNineImage" class="nineimage-editor-entry">
+          <button type="button" data-edit-nineimage :disabled="!!sliceEditorDisabled" :title="sliceEditorDisabled || '查看原图并调整四边切片'" @click="openSliceEditor">编辑九宫格</button>
+          <small v-if="sliceEditorDisabled">{{ sliceEditorDisabled }}</small>
+        </div>
         <div v-if="section.key === 'layout'" class="layout-constraints">
           <div class="layout-presets" role="group" aria-label="快捷约束">
             <button
@@ -995,5 +1057,10 @@ async function dropAsset(field: InspectorField) {
       </details>
     </div>
     <p v-if="nodeIdError || error.message" class="inline-error">{{ nodeIdError || error.message }}</p>
+    <NineImageSliceDialog
+      v-if="sliceEditor" :source="sliceEditor.source" :slices="sliceEditor.slices"
+      :cache="previewCache!" :project-tree="projectTree!"
+      @apply="applySlices" @close="sliceEditor = undefined"
+    />
   </div>
 </template>

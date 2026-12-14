@@ -47,6 +47,7 @@ import { useEditorUiStore } from './stores/editorUi';
 
 const ui = useEditorUiStore();
 const previewCache = markRaw(new CompilerScenePreviewCache());
+const inspectorPanel = ref<InstanceType<typeof InspectorPanel>>();
 const { currentScenePath, selectedLocator, selectedLocators, syncState } = storeToRefs(ui);
 const project = ref<EditorProject>();
 const projectTree = ref<ProjectFileTreeNode>();
@@ -547,6 +548,7 @@ async function flushProjectChanges() {
 }
 
 function scheduleProjectChange(path: string) {
+    inspectorPanel.value?.invalidateAsset(path);
     previewCache.invalidate([path]);
     sceneCanvas.value?.cancelPreviewBuild?.();
     pendingProjectChanges.add(path);
@@ -1614,10 +1616,13 @@ onBeforeUnmount(() => {
           ><PanelRightClose :size="15" /></button>
         </div>
         <InspectorPanel
+          ref="inspectorPanel"
           v-show="!rightPanelCollapsed"
           :document="document"
           :dragged-asset="draggedAsset"
           :revision="documentRevision"
+          :preview-cache="previewCache"
+          :project-tree="projectTree"
           :read-layout-frame="previewState === 'ready' ? sceneCanvas?.readLayoutFrame : undefined"
           :scene-interfaces="sceneInterfaces"
           :scene-defaults="inspectorSceneDefaults"

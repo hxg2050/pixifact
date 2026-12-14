@@ -29,6 +29,7 @@
 
 | 文档 | 负责什么 |
 | --- | --- |
+| [editor-nineimage-slices.md](./editor-nineimage-slices.md) | NineImage 原图切片编辑、拉伸预览与一次应用；测试与浏览器验收完成 |
 | [three-plugin.md](./three-plugin.md) | 可选 Three.js 插件、共享 WebGL2 渲染、输入、资源与三端出包 |
 | [game-starter-template.md](./game-starter-template.md) | 独立基础游戏模板、完整游戏流程与可直接替换 PNG 的基础 UI；Windows 命令启动修复已随六包 0.21.1 发布 |
 | [release-v0.19.0.md](./release-v0.19.0.md) | 基础游戏模板、可替换 PNG 的基础 UI 和项目 skill 最佳实践的五包 `0.19.0` 发布 |

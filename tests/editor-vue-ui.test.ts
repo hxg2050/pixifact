@@ -1,7 +1,9 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent, h, markRaw, ref, watch } from 'vue';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Application, Assets, Texture, TextureSource } from 'pixi.js';
+import { NineImage } from 'pixifact/runtime';
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,9 +13,336 @@ import EditorApp from '../apps/editor/src/EditorApp.vue';
 import AssetsPanel from '../apps/editor/src/panels/AssetsPanel.vue';
 import HierarchyPanel from '../apps/editor/src/panels/HierarchyPanel.vue';
 import InspectorPanel from '../apps/editor/src/panels/InspectorPanel.vue';
+import NineImageSliceDialog from '../apps/editor/src/components/NineImageSliceDialog.vue';
 import { SceneDocument } from '../apps/editor/src/document/SceneDocument';
 import { createSceneAssetNode, duplicateSceneNode } from '../apps/editor/src/document/sceneTree';
 import { useEditorUiStore } from '../apps/editor/src/stores/editorUi';
+import { CompilerScenePreviewCache } from '../apps/editor/src/preview/compilerSceneRuntimePreview';
+import { createEditorProjectTree } from '../apps/editor/src/services/editorApi';
+
+const sliceProjectTree = createEditorProjectTree({
+    name: 'NineImageProject', root: '/demo', scenes: [], images: ['assets/panel.png'],
+    files: [{ kind: 'image', path: 'assets/panel.png' }],
+});
+
+describe('NineImage slice dialog', () => {
+    const initialSlices = { leftWidth: 10, rightWidth: 12, topHeight: 8, bottomHeight: 6 };
+    let texture: Texture;
+    let applications: Application[];
+    let caches: CompilerScenePreviewCache[];
+    let wrappers: ReturnType<typeof mount>[];
+    let drawImage: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        texture = new Texture({ source: new TextureSource({ width: 96, height: 64, resolution: 2, resource: document.createElement('canvas') }) });
+        applications = [];
+        caches = [];
+        wrappers = [];
+        drawImage = vi.fn();
+        vi.spyOn(Assets, 'load').mockResolvedValue(texture);
+        vi.spyOn(Assets, 'unload').mockResolvedValue();
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+        vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, toJSON() {} });
+        vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(() => {});
+        vi.spyOn(HTMLElement.prototype, 'hasPointerCapture').mockReturnValue(false);
+        vi.spyOn(Application.prototype, 'init').mockImplementation(async function (this: Application) {
+            Object.defineProperty(this, 'renderer', { configurable: true, value: { canvas: document.createElement('canvas'), resize: vi.fn(), render: vi.fn() } });
+            applications.push(this);
+        });
+        vi.spyOn(Application.prototype, 'destroy').mockImplementation(function (this: Application) {
+            this.stage.destroy({ children: true });
+            this.canvas.remove();
+        });
+    });
+
+    afterEach(async () => {
+        for (const wrapper of wrappers) wrapper.unmount();
+        for (const cache of caches) await cache.clear();
+        texture.destroy(true);
+        vi.restoreAllMocks();
+    });
+
+    async function open(slices = initialSlices) {
+        const cache = markRaw(new CompilerScenePreviewCache());
+        caches.push(cache);
+        const wrapper = mount(NineImageSliceDialog, { attachTo: document.body, props: { source: 'assets/panel.png', slices, cache, projectTree: sliceProjectTree } });
+        wrappers.push(wrapper);
+        await flushPromises();
+        return { wrapper, cache };
+    }
+
+    function input(wrapper: ReturnType<typeof mount>, key: string) { return wrapper.get(`[data-slice-input="${key}"]`); }
+
+    it('shares the texture, draws physical pixels, and updates a runtime NineImage without document events', async () => {
+        const { wrapper, cache } = await open();
+        const shared = cache.acquire(sliceProjectTree, 'assets/panel.png');
+        expect(await shared.ready).toBe(texture);
+        expect(Assets.load).toHaveBeenCalledOnce();
+        expect(drawImage).toHaveBeenCalledWith(texture.source.resource, 0, 0, 192, 128, 0, 0, 192, 128);
+        const image = applications[0].stage.children[0] as NineImage;
+        expect(image).toBeInstanceOf(NineImage);
+        expect([image.width, image.height]).toEqual([320, 180]);
+        await input(wrapper, 'leftWidth').setValue('20.5');
+        await wrapper.get('[data-slice-preview-width]').setValue('500');
+        expect(image.leftWidth).toBe(20.5);
+        expect(image.width).toBe(500);
+        expect(wrapper.emitted('apply')).toBeUndefined();
+        await wrapper.get('[data-slice-apply]').trigger('click');
+        expect(wrapper.emitted('apply')).toEqual([[{ ...initialSlices, leftWidth: 20.5 }]]);
+        wrapper.unmount();
+        wrappers.pop();
+        expect(texture.destroyed).toBe(false);
+        expect(Assets.unload).not.toHaveBeenCalled();
+        shared.release();
+    });
+
+    it('converts guide drags after pan and pointer-centred zoom and measures right and bottom from the far edge', async () => {
+        const { wrapper } = await open();
+        const host = wrapper.get('[data-slice-original]');
+        await wrapper.get('[data-slice-actual]').trigger('click');
+        await host.trigger('pointerdown', { pointerId: 1, button: 0, clientX: 0, clientY: 0 });
+        await host.trigger('pointermove', { pointerId: 1, clientX: 30, clientY: 20 });
+        await host.trigger('pointerup', { pointerId: 1 });
+        await host.trigger('wheel', { clientX: 182, clientY: 138, deltaY: -Math.log(2) / 0.002 });
+        // The image origin is (182, 138), scale is 2 after zooming around its origin.
+        const right = wrapper.get('[data-slice-guide="rightWidth"]');
+        await right.trigger('pointerdown', { pointerId: 2, button: 0, clientX: 350, clientY: 160 });
+        await host.trigger('pointermove', { pointerId: 2, clientX: 342, clientY: 160 });
+        await host.trigger('pointerup', { pointerId: 2 });
+        expect((input(wrapper, 'rightWidth').element as HTMLInputElement).value).toBe('16');
+        const bottom = wrapper.get('[data-slice-guide="bottomHeight"]');
+        await bottom.trigger('pointerdown', { pointerId: 3, button: 0, clientX: 200, clientY: 254 });
+        await host.trigger('pointermove', { pointerId: 3, clientX: 200, clientY: 246 });
+        await host.trigger('pointerup', { pointerId: 3 });
+        expect((input(wrapper, 'bottomHeight').element as HTMLInputElement).value).toBe('10');
+        await wrapper.get('[data-slice-guide="leftWidth"]').trigger('pointerdown', { pointerId: 4, button: 0, clientX: 202, clientY: 150 });
+        await host.trigger('pointermove', { pointerId: 4, clientX: -1000, clientY: 150 });
+        expect((input(wrapper, 'leftWidth').element as HTMLInputElement).value).toBe('0');
+        await host.trigger('pointercancel', { pointerId: 4 });
+        expect((input(wrapper, 'leftWidth').element as HTMLInputElement).value).toBe('10');
+    });
+
+    it('allows zero and coincident borders, rejects invalid input, and keeps fractional entries', async () => {
+        const { wrapper } = await open();
+        await input(wrapper, 'leftWidth').setValue('0');
+        await input(wrapper, 'rightWidth').setValue('96');
+        await input(wrapper, 'topHeight').setValue('0');
+        await input(wrapper, 'bottomHeight').setValue('64');
+        expect(wrapper.get('[data-slice-apply]').attributes('disabled')).toBeUndefined();
+        for (const value of ['97', '-1', '', '1e309']) {
+            await input(wrapper, 'rightWidth').setValue(value);
+            expect(wrapper.get('[data-slice-apply]').attributes('disabled')).toBeDefined();
+            expect(wrapper.find('[role="alert"]').exists()).toBe(true);
+        }
+        await input(wrapper, 'rightWidth').setValue('12.25');
+        expect(wrapper.get('[data-slice-apply]').attributes('disabled')).toBeUndefined();
+        expect((applications[0].stage.children[0] as NineImage).rightWidth).toBe(12.25);
+        await wrapper.get('[data-slice-guide="leftWidth"]').trigger('pointerdown', { pointerId: 5, button: 0, clientX: 24, clientY: 40 });
+        await wrapper.get('[data-slice-original]').trigger('pointermove', { pointerId: 5, clientX: 1000, clientY: 40 });
+        await wrapper.get('[data-slice-original]').trigger('pointerup', { pointerId: 5 });
+        expect((input(wrapper, 'leftWidth').element as HTMLInputElement).value).toBe('83');
+        await wrapper.get('[data-slice-preview-height]').setValue('0');
+        expect(wrapper.get('[data-slice-apply]').attributes('disabled')).toBeDefined();
+    });
+
+    it('fits small textures above 100% and supports zooming beyond the scene canvas limit', async () => {
+        texture.destroy(true);
+        texture = new Texture({ source: new TextureSource({ width: 16, height: 16, resource: document.createElement('canvas') }) });
+        vi.mocked(Assets.load).mockResolvedValue(texture);
+        const { wrapper } = await open({ leftWidth: 2, rightWidth: 2, topHeight: 2, bottomHeight: 2 });
+        expect(wrapper.text()).toContain('1575%');
+        await wrapper.get('[data-slice-original]').trigger('wheel', { clientX: 200, clientY: 150, deltaY: -200 });
+        expect(wrapper.text()).toContain('2350%');
+        await wrapper.get('[data-slice-actual]').trigger('click');
+        expect(wrapper.get('[data-slice-guide="leftWidth"]').attributes('style')).toContain('left: 194px');
+    });
+
+    it('keeps keyboard events inside the modal and restores the opener focus on close', async () => {
+        const opener = document.createElement('button');
+        document.body.appendChild(opener);
+        opener.focus();
+        const background = vi.fn();
+        window.addEventListener('keydown', background);
+        try {
+            const { wrapper } = await open();
+            expect(document.activeElement).toBe(wrapper.get('[aria-label="关闭九宫格编辑"]').element);
+            await wrapper.get('[data-slice-guide="rightWidth"]').trigger('keydown', { key: 'ArrowLeft', code: 'ArrowLeft' });
+            expect((input(wrapper, 'rightWidth').element as HTMLInputElement).value).toBe('13');
+            await wrapper.trigger('keydown', { key: 's', code: 'KeyS', ctrlKey: true });
+            await wrapper.trigger('keydown', { key: 'Escape', code: 'Escape' });
+            expect(background).not.toHaveBeenCalled();
+            expect(wrapper.emitted('close')).toHaveLength(1);
+            expect(wrapper.emitted('apply')).toBeUndefined();
+            wrapper.unmount();
+            wrappers.pop();
+            expect(document.activeElement).toBe(opener);
+        } finally {
+            window.removeEventListener('keydown', background);
+            opener.remove();
+        }
+    });
+
+    it('disables application on load failure and releases a texture loaded after closing', async () => {
+        vi.mocked(Assets.load).mockRejectedValueOnce(new Error('missing image'));
+        const failed = await open();
+        expect(failed.wrapper.text()).toContain('missing image');
+        expect(failed.wrapper.get('[data-slice-apply]').attributes('disabled')).toBeDefined();
+        let finish!: (texture: Texture) => void;
+        vi.mocked(Assets.load).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+        const pending = await open();
+        expect(pending.wrapper.text()).toContain('正在加载');
+        pending.wrapper.unmount();
+        wrappers.pop();
+        const clearing = pending.cache.clear();
+        finish(texture);
+        await clearing;
+        await flushPromises();
+        expect(Application.prototype.init).not.toHaveBeenCalled();
+        expect(Assets.unload).toHaveBeenCalled();
+    });
+
+    it('destroys a renderer that finishes initializing after the modal is closed', async () => {
+        let finish!: () => void;
+        const initialize = vi.mocked(Application.prototype.init).getMockImplementation()!;
+        vi.mocked(Application.prototype.init).mockImplementationOnce(async function (this: Application, options) {
+            await new Promise<void>((resolve) => { finish = resolve; });
+            await initialize.call(this, options);
+        });
+        const { wrapper } = await open();
+        expect(wrapper.text()).toContain('正在加载');
+        wrapper.unmount();
+        wrappers.pop();
+        finish();
+        await flushPromises();
+        expect(Application.prototype.destroy).toHaveBeenCalledOnce();
+        expect(document.querySelector('dialog')).toBeNull();
+        expect(texture.destroyed).toBe(false);
+    });
+});
+
+describe('NineImage Inspector slice editing', () => {
+    const initialSlices = { leftWidth: 10, rightWidth: 12, topHeight: 8, bottomHeight: 6 };
+    const dialogStub = defineComponent({
+        name: 'NineImageSliceDialog',
+        props: ['source', 'slices', 'cache', 'projectTree'],
+        emits: ['apply', 'close'],
+        setup: () => () => h('div', { 'data-slice-dialog': '' }),
+    });
+
+    async function inspector(node = '<NineImage id="panel" texture="assets/panel.png" width="180" height="90" leftWidth="10" rightWidth="12" topHeight="8" bottomHeight="6" />', autoSave = false) {
+        const api = createApi();
+        api.readScene.mockResolvedValueOnce({ path: 'src/scenes/Menu.scene', source: `<Scene name="Menu">${node}</Scene>`, version: 'sha256:before' });
+        const document = markRaw(await SceneDocument.open('src/scenes/Menu.scene', api, { autoSave }));
+        const wrapper = mount(InspectorPanel, {
+            props: { document, revision: 0, selected: '0:panel', selections: ['0:panel'], projectTree: sliceProjectTree, previewCache: markRaw(new CompilerScenePreviewCache()) },
+            global: { stubs: { NineImageSliceDialog: dialogStub } },
+        });
+        return { wrapper, document, api };
+    }
+
+    it('keeps slice drafts outside the document and applies changed borders as one undoable command', async () => {
+        const { wrapper, document, api } = await inspector();
+        const source = document.source;
+        const events: string[] = [];
+        document.subscribe((event) => events.push(event.type));
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        const dialog = wrapper.getComponent(dialogStub);
+        expect(dialog.props('slices')).toEqual(initialSlices);
+        expect(document.source).toBe(source);
+        expect(events).toEqual([]);
+        expect(document.canUndo).toBe(false);
+        dialog.vm.$emit('apply', { ...initialSlices, leftWidth: 20, bottomHeight: 9.5 });
+        await flushPromises();
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        expect(document.source).toContain('leftWidth="20"');
+        expect(document.source).toContain('bottomHeight="9.5"');
+        expect(document.source).toContain('width="180" height="90"');
+        expect(events.filter((type) => type === 'commandApplied')).toHaveLength(1);
+        expect(api.writeScene).not.toHaveBeenCalled();
+        await document.undo();
+        expect(document.source).toBe(source);
+        expect(document.canUndo).toBe(false);
+        await document.redo();
+        expect(document.source).toContain('leftWidth="20"');
+        wrapper.unmount();
+    });
+
+    it('discards cancelled drafts and unchanged applications without history or file writes', async () => {
+        const { wrapper, document, api } = await inspector();
+        const source = document.source;
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        wrapper.getComponent(dialogStub).vm.$emit('close');
+        await flushPromises();
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        wrapper.getComponent(dialogStub).vm.$emit('apply', initialSlices);
+        await flushPromises();
+        expect(document.source).toBe(source);
+        expect(document.canUndo).toBe(false);
+        expect(api.writeScene).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it('disables visual editing for missing images and bound image or slice properties', async () => {
+        for (const node of [
+            '<NineImage id="panel" />',
+            '<NineImage id="panel" texture="{image}" />',
+            '<NineImage id="panel" texture="assets/panel.png" leftWidth="{border}" />',
+        ]) {
+            const { wrapper } = await inspector(node);
+            expect(wrapper.get('[data-edit-nineimage]').attributes('disabled')).toBeDefined();
+            expect(wrapper.text()).toMatch(/图片|绑定/);
+            wrapper.unmount();
+        }
+        const { wrapper } = await inspector('<Image id="panel" texture="assets/panel.png" />');
+        expect(wrapper.find('[data-edit-nineimage]').exists()).toBe(false);
+        wrapper.unmount();
+        const multi = await inspector('<NineImage id="panel" texture="assets/panel.png" /><NineImage id="other" texture="assets/panel.png" />');
+        await multi.wrapper.setProps({ selections: ['0:panel', '1:other'] });
+        expect(multi.wrapper.get('[data-edit-nineimage]').attributes('disabled')).toBeDefined();
+        multi.wrapper.unmount();
+    });
+
+    it('closes obsolete drafts after selection, texture file or document changes', async () => {
+        const { wrapper, document, api } = await inspector();
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        await document.commitNodeProp('0:panel', 'leftWidth', 24);
+        await flushPromises();
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        (wrapper.vm as unknown as { invalidateAsset(path: string): void }).invalidateAsset('assets/panel.png');
+        await flushPromises();
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        await wrapper.setProps({ selected: undefined, selections: [] });
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        await wrapper.setProps({ selected: '0:panel', selections: ['0:panel'] });
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        api.readScene.mockResolvedValueOnce({ path: 'src/scenes/Menu.scene', source: document.source, version: 'sha256:replacement' });
+        const replacement = markRaw(await SceneDocument.open('src/scenes/Menu.scene', api));
+        await wrapper.setProps({ document: replacement });
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it('keeps failed auto-saves undoable and closes the dialog without repeating the command', async () => {
+        const { wrapper, document, api } = await inspector(undefined, true);
+        api.writeScene.mockRejectedValueOnce(new Error('写入失败'));
+        const original = document.source;
+        await wrapper.get('[data-edit-nineimage]').trigger('click');
+        wrapper.getComponent(dialogStub).vm.$emit('apply', { ...initialSlices, rightWidth: 18 });
+        await flushPromises();
+        expect(wrapper.find('[data-slice-dialog]').exists()).toBe(false);
+        expect(wrapper.text()).toContain('写入失败');
+        expect(document.syncState).toBe('error');
+        expect(api.writeScene).toHaveBeenCalledOnce();
+        await document.undo();
+        expect(document.source).toBe(original);
+        expect(document.canUndo).toBe(false);
+        wrapper.unmount();
+    });
+});
 
 it('checks Vue templates and component props through the native TypeScript content mapper', async () => {
     const root = await mkdtemp(path.join(process.cwd(), '.pixifact-vue-types-test-'));

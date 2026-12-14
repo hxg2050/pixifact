@@ -496,6 +496,210 @@ summary:focus-visible,
     width: min(920px, calc(100vw - 32px));
 }
 
+.nineimage-editor-entry {
+    display: grid;
+    gap: 6px;
+    margin: 8px 0 12px;
+}
+
+.nineimage-editor-entry button,
+.slice-dialog-heading button,
+.slice-toolbar button {
+    padding: 5px 9px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--section);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.nineimage-editor-entry small {
+    color: var(--muted);
+}
+
+.nineimage-slice-dialog {
+    width: min(1000px, calc(100vw - 32px));
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    font-size: 12px;
+}
+
+.nineimage-slice-dialog::backdrop {
+    background: var(--overlay);
+}
+
+.slice-dialog-heading,
+.slice-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.slice-dialog-heading {
+    justify-content: space-between;
+    margin-bottom: 18px;
+}
+
+.slice-dialog-heading > div {
+    min-width: 0;
+}
+
+.slice-dialog-heading h2 {
+    margin-bottom: 5px;
+}
+
+.slice-dialog-heading small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+}
+
+.slice-dialog-heading button {
+    display: flex;
+}
+
+.slice-dialog-panes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin-bottom: 20px;
+}
+
+.slice-toolbar {
+    height: 32px;
+    margin-bottom: 8px;
+}
+
+.slice-toolbar strong {
+    margin-right: auto;
+}
+
+.slice-toolbar span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.slice-viewport {
+    position: relative;
+    height: clamp(200px, 40vh, 380px);
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+    background-color: var(--canvas);
+    background-image: conic-gradient(var(--grid-line) 25%, transparent 0 50%, var(--grid-line) 0 75%, transparent 0);
+    background-size: 16px 16px;
+}
+
+.slice-original {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.slice-original > canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+    image-rendering: pixelated;
+}
+
+.slice-guide {
+    position: absolute;
+    padding: 0;
+    background: transparent;
+    color: var(--selected-text);
+    touch-action: none;
+}
+
+.slice-guide::before {
+    content: '';
+    position: absolute;
+    border-color: var(--focus);
+    border-style: dashed;
+}
+
+.slice-guide.is-vertical {
+    width: 12px;
+    transform: translateX(-50%);
+    cursor: ew-resize;
+}
+
+.slice-guide.is-vertical::before {
+    inset: 0 auto 0 5px;
+    border-width: 0 0 0 1px;
+}
+
+.slice-guide.is-horizontal {
+    height: 12px;
+    transform: translateY(-50%);
+    cursor: ns-resize;
+}
+
+.slice-guide.is-horizontal::before {
+    inset: 5px 0 auto;
+    border-width: 1px 0 0;
+}
+
+.slice-guide span {
+    position: absolute;
+    z-index: 1;
+    padding: 2px 4px;
+    border: 1px solid var(--focus);
+    border-radius: 3px;
+    background: var(--focus-soft);
+    font-size: 10px;
+    line-height: 1.2;
+}
+
+.slice-leftWidth span { left: 10px; top: 4px; }
+.slice-rightWidth span { right: 10px; bottom: 4px; }
+.slice-topHeight span { right: 4px; bottom: 9px; }
+.slice-bottomHeight span { left: 4px; top: 9px; }
+
+.nineimage-slice-dialog .slice-help {
+    margin: 9px 0 12px;
+    font-size: 11px;
+}
+
+.slice-inputs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.slice-preview-size {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.slice-inputs label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+}
+
+.slice-inputs input {
+    width: 100%;
+    min-width: 0;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--control);
+    color: var(--text);
+}
+
+.nineimage-slice-dialog .slice-status {
+    margin: 0 0 14px;
+}
+
+@media (max-width: 720px) {
+    .slice-dialog-panes { grid-template-columns: minmax(0, 1fr); }
+}
+
 .conflict-sources {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

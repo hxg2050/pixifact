@@ -354,6 +354,10 @@ Object-specific props:
 
 Use for button backgrounds, dialogs, bubbles, and card backgrounds.
 
+In the Editor, select one NineImage and open the slice editor from the Inspector. Drag the four guides or enter left, right, top, and bottom borders. Use the wheel to zoom around the pointer, drag elsewhere to pan, or choose Fit / 100%. Borders use texture logical units; dragging rounds to integers, numeric input accepts fractions, and borders must be non-negative and cannot cross.
+
+The live stretch preview starts at `320 × 180`; its editable width and height do not change the node. Apply commits changed borders as one Undo / Redo operation using the current save settings. Cancel, Close, or Escape discards drafts. The editor is unavailable when the texture is missing or texture / border props have bindings. Changing the document, selection, or target data closes the dialog; reopen it to continue editing.
+
 Prefer one material Scene per nine-slice PNG, with `texture` and the four slice parameters defined there. Buttons, panels, and dialogs that share the image reference this Scene instead of repeating its configuration.
 
 For a `96 × 96` image at `assets/ui/panel.png` with `24`-pixel borders, define `src/ui/nine/PanelBackground.scene`:
@@ -388,7 +392,7 @@ The caller, `src/ui/Panel.scene`, sets position and dimensions. The inner `NineI
 
 The caller also needs a paired `Panel.ts`. A decorative background uses `eventMode="none"` so the outer component handles input.
 
-Use the image's actual pixel dimensions and borders; `96` and `24` are examples, not fixed requirements. Replace the PNG with the same filename, dimensions, and borders to change its appearance. When the asset specification changes, update its path, slice parameters, and any required default box dimensions in the material Scene, then validate all callers and check several target sizes. Use Scene `width/height` or frame layout to resize a background in the layout; `scaleX/scaleY` also scale its corners.
+Use texture logical dimensions and borders, which match pixel dimensions for ordinary PNGs; `96` and `24` are examples, not fixed requirements. Replace the PNG with the same filename, dimensions, and borders to change its appearance. When the asset specification changes, update its path, slice parameters, and any required default box dimensions in the material Scene, then validate all callers and check several target sizes. Use Scene `width/height` or frame layout to resize a background in the layout; `scaleX/scaleY` also scale its corners.
 
 ## TileImage
 
