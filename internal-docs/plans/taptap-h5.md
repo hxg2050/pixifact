@@ -30,10 +30,11 @@ Vite 平台入口与资源处理、CLI 和 Three Vite 插件、追星九宫格�
 - 追星九宫格通过 TapTap dev 预览。生产产物挂载到 Chrome 的 `/preview/taptap/`，脚本、样式和关卡 JSON 正常加载，模拟触屏通关和重玩时无页面错误。
 - 七包构建与内容检查通过。TapTap tarball 在仓库外安装，使用 CLI 通过校验和构建。
 - Windows 上全量安装流程在模板 Git 路径格式比较处中断。扩展测试遇到 `bun` 可执行文件查找、符号链接权限、临时目录清理和原生配置 watch 断言失败。
+- `v0.22.0` 发布 CI 在 Linux 上通过 32 个测试文件 / 471 项测试、七包内容与完整仓库外安装矩阵；`@pixifact/platform-taptap@0.22.0` 已完成首次 npm 发布，正式 tarball 与 CI 摘要一致。
 
 ## Progress
 
-TapTap H5 本地构建、示例、文档和发布配置已完成。
+TapTap H5 本地构建、示例、文档、发布配置和 npm 首发已完成。
 
 ## Resume Protocol
 
@@ -41,4 +42,4 @@ TapTap H5 本地构建、示例、文档和发布配置已完成。
 
 ## Resume Notes
 
-TapTap 客户端和后台包体验收待实际测试。npm 平台包首次发布按发布手册执行。
+TapTap 客户端和后台包体验收待实际测试。`0.22.0` 首次 npm 发布已完成；新包的 Trusted Publisher 尚未配置，后续自动发布前需按发布手册授权。

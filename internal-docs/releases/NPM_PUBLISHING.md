@@ -1,11 +1,11 @@
 # npm Publishing
 
-Pixifact 的下一版发布清单包含七个 npm 包。
+Pixifact 的发布清单包含七个 npm 包。
 
 - `pixifact`
 - `@pixifact/platform-wechat`
 - `@pixifact/platform-douyin`
-- `@pixifact/platform-taptap`（待首次发布）
+- `@pixifact/platform-taptap`
 - `@pixifact/three`
 - `pixifact-cli`
 - `create-pixifact`
@@ -14,13 +14,17 @@ Pixifact 的下一版发布清单包含七个 npm 包。
 
 ## 当前发布状态
 
-当前已发布版本为 `0.21.1`：
+当前已发布版本为 `0.22.0`：
 
-- npm packages: 六包 `0.21.1`，`latest` 均为 `0.21.1`
-- git tag: `v0.21.1`，release commit `e14c606`
-- changelog sources: [`pixifact`](../../packages/pixifact/CHANGELOG.md)、[`pixifact-cli`](../../packages/pixifact-cli/CHANGELOG.md)、[`create-pixifact`](../../packages/create-pixifact/CHANGELOG.md)、[`@pixifact/three`](../../packages/three/CHANGELOG.md)
+- npm packages: 七包 `0.22.0`，`latest` 均为 `0.22.0`
+- git tag: `v0.22.0`，release commit `2509d08`
+- changelog sources: [`pixifact`](../../packages/pixifact/CHANGELOG.md)、[`pixifact-cli`](../../packages/pixifact-cli/CHANGELOG.md)、[`create-pixifact`](../../packages/create-pixifact/CHANGELOG.md)、[`@pixifact/three`](../../packages/three/CHANGELOG.md)、[`@pixifact/platform-taptap`](../../packages/platform-taptap/CHANGELOG.md)
 
-本次发布记录见 [GitHub Release v0.21.1](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1)。本版本修复 Windows 下模板本地命令包装器报告 `bun is not installed in %PATH%` 的问题；game / minimal 的 dev、build、compile、editor 和 validate 脚本改为 `bun run --bun pixifact ...`。已有项目需修改原有 `package.json` 脚本，更新依赖不会自动改写。尚未完成 Windows 实机复测。
+本次 [GitHub Release v0.22.0](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0) 新增 TapTap H5 构建目标、可选平台包与 NineImage 可视化切片编辑，并修复生产构建意外包含开发调试代码的问题。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/49318594684) 的第二次运行成功，通过 32 个测试文件 / 471 项测试、Editor 类型检查、全部构建、七包内容和仓库外安装矩阵。官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.0`；七个正式 tarball 的 SHA-1、SHA-512 与 SRI 均匹配，原有六包的 provenance subject digest 和来源已核对，指向 `2509d08`、`v0.22.0` 和本次 workflow。部分 npm 产物曾短暂返回 404，已等待至七包均可正常下载。
+
+TapTap 首发由用户完成 npm 网页登录和单独发布验证，正式 tarball SHA-1 为 `4dbc552f6cbc02a82168fea35e1d8a285e38eb4e`，与 CI 完全一致。原有六包使用 Trusted Publishing；新包本次没有 provenance，尚未配置 Trusted Publisher，后续自动发布前需授权。TapTap 客户端和后台包体验收尚未进行。
+
+上一版本 [GitHub Release v0.21.1](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1) 修复 Windows 下模板本地命令包装器报告 `bun is not installed in %PATH%` 的问题；game / minimal 的 dev、build、compile、editor 和 validate 脚本改为 `bun run --bun pixifact ...`。已有项目需修改原有 `package.json` 脚本，更新依赖不会自动改写。尚未完成 Windows 实机复测。
 
 [发布工作流](https://github.com/hxg2050/pixifact/actions/runs/44102664890) 已通过 32 个测试文件 / 454 项测试、Editor 类型检查、全部构建、六包内容，以及仓库外 minimal/game 模板和 Web / 微信 / 抖音的 2D / Three 安装矩阵。六包均通过 Trusted Publishing 发布；官方 registry 已确认目标版本与 `latest` 均为 `0.21.1`，正式 tarball 的 SHA-1 / SHA-512、SRI 和 provenance subject digest 一致，来源均指向 `e14c606`、`v0.21.1` 和本次 workflow。正式 create-pixifact tarball 中的两套模板脚本、内部依赖和缓存排除已确认。npm 发布后曾短暂返回旧版本，已等待至六包均公开可用。
 
@@ -33,7 +37,7 @@ Pixifact 的下一版发布清单包含七个 npm 包。
 历史发布记录见 [`v0.12.0.md`](./v0.12.0.md)、[`v0.11.2.md`](./v0.11.2.md)、[`v0.11.1.md`](./v0.11.1.md)、[`v0.11.0.md`](./v0.11.0.md)。
 首个 npm 发布记录见 [`v0.1.3.md`](./v0.1.3.md)。
 
-六包均已完成 npm Trusted Publisher 的 OIDC 发布验证。`@pixifact/three` 在用户安全密钥验证后保存的 GitHub Actions 连接为：`hxg2050/pixifact`、`publish.yml`、Environment 留空，允许 `npm publish`。`0.20.1` 的 CI 完成 Three 首次 OIDC 发布；`0.21.1` 六包继续通过同一 workflow 发布，官方 registry 返回的 attestations 已核对来源和下载包摘要。正常发布路径不需要本地 npm token。
+原有六包均已完成 npm Trusted Publisher 的 OIDC 发布验证。`@pixifact/three` 在用户安全密钥验证后保存的 GitHub Actions 连接为：`hxg2050/pixifact`、`publish.yml`、Environment 留空，允许 `npm publish`。`0.20.1` 的 CI 完成 Three 首次 OIDC 发布；`0.22.0` 原有六包继续通过同一 workflow 发布，官方 registry 返回的 attestations 已核对来源和下载包摘要。TapTap 新包首次使用 npm 账号发布，后续自动发布需先配置并验证 Trusted Publisher。
 
 ## 新包首次发布
 

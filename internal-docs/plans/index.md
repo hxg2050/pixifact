@@ -10,13 +10,12 @@
 
 | 文档 | 负责什么 |
 | --- | --- |
-| [release-v0.22.0.md](./release-v0.22.0.md) | TapTap H5 新包与 NineImage 可视化切片编辑的七包 `0.22.0` 发布 |
 | [editor-canvas-tools.md](./editor-canvas-tools.md) | Editor 画布平移、移动节点和调整大小三工具交互 |
 | [release-v0.12.0.md](./release-v0.12.0.md) | Web Agent Runtime、Scene 来源定位和任意 Scene 截图的五包 `0.12.0` 发布 |
 | [playable-sample-agent-eval.md](./playable-sample-agent-eval.md) | Web 可玩样板游戏与固定 Agent 任务评测；首轮完成，统计复测待开展 |
 | [release-v0.11.2.md](./release-v0.11.2.md) | Editor 覆盖层拖拽修复的五包 `0.11.2` 发布 |
 | [release-v0.11.1.md](./release-v0.11.1.md) | Editor 布局节点编辑和画布拖拽修复的五包 `0.11.1` 发布 |
-| [taptap-h5.md](./taptap-h5.md) | TapTap H5 构建目标与追星九宫格发布验证 |
+| [taptap-h5.md](./taptap-h5.md) | TapTap H5 构建目标与已发布平台包；客户端验收待完成 |
 | [unified-vite-platform-build.md](./unified-vite-platform-build.md) | Web、微信、抖音统一 Vite 构建、资源链路与代码分包扩展 |
 | [runtime-observation-v1.md](./runtime-observation-v1.md) | 真实 Vite Web 游戏的 Runtime 观测闭环、局域网开发预览和 Inspector |
 | [editor-vnext.md](./editor-vnext.md) | 浏览器 Editor vNext；TypeScript / Vue mapper 和依赖升级已完成，六包 0.21.0 已发布 |
@@ -30,6 +29,7 @@
 
 | 文档 | 负责什么 |
 | --- | --- |
+| [release-v0.22.0.md](./release-v0.22.0.md) | TapTap H5 新包与 NineImage 可视化切片编辑的七包 `0.22.0` 发布；CI、npm 与 GitHub Release 已核验 |
 | [editor-nineimage-slices.md](./editor-nineimage-slices.md) | NineImage 原图切片编辑、可拖拽尺寸的拉伸预览与一次应用；测试与浏览器验收完成 |
 | [three-plugin.md](./three-plugin.md) | 可选 Three.js 插件、共享 WebGL2 渲染、输入、资源与三端出包 |
 | [game-starter-template.md](./game-starter-template.md) | 独立基础游戏模板、完整游戏流程与可直接替换 PNG 的基础 UI；Windows 命令启动修复已随六包 0.21.1 发布 |

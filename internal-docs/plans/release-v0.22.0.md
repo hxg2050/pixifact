@@ -1,5 +1,7 @@
 # Release v0.22.0
 
+Status: Complete
+
 ## Goal
 
 发布七个公开 npm 包的 `0.22.0`，包含 `@pixifact/platform-taptap` 首次发布和 NineImage 可视化切片编辑。
@@ -31,21 +33,25 @@ Changeset、七包 manifest/changelog、模板依赖、lockfile、发布记录�
 ## Verification
 
 - 2026-12-14：工作区干净；Changesets 确认七包目标版本为 `0.22.0`。
-- 官方 npm registry 当前 `pixifact` 为 `0.21.1`，TapTap 包返回 404；本地 npm 认证返回 401。
+- 发布前，官方 npm registry 的 `pixifact` 为 `0.21.1`，TapTap 包返回 404；本地 npm 认证返回 401。
 - 七包版本和 peer 范围、CLI 和模板内部依赖均已更新；`bun install --frozen-lockfile --dry-run` 通过。
-- Git 使用系统代理可访问 GitHub，远端 main 为 `c4b20fa`，尚无 `v0.22.0` tag。
+- Git 使用系统代理可访问 GitHub；发布前远端 main 为 `c4b20fa`，尚无 `v0.22.0` tag。
 - 发布提交 `2509d08` 和 `v0.22.0` 已推送；workflow `49318594684` 的 32 个测试文件 / 471 项测试、类型检查、全部构建、七包内容和仓库外安装矩阵全部通过。
-- CI 已发布 `pixifact`、微信与抖音三个包的 `0.22.0`，随后 TapTap 首发因 `ENEEDAUTH` 中断；Three、CLI、脚手架尚待同一 workflow 重跑。
+- CI 首次运行发布 `pixifact`、微信与抖音三个包的 `0.22.0`，随后 TapTap 首发因 `ENEEDAUTH` 中断；Three、CLI、脚手架转由同一 workflow 重跑发布。
 - TapTap 首发 tarball 已准备于 `.pixifact/release-v0.22.0/pixifact-platform-taptap-0.22.0.tgz`，SHA-1 `4dbc552f6cbc02a82168fea35e1d8a285e38eb4e` 与 CI 完全一致。
-- 用户完成网页登录后，`npm whoami` 已确认为 `hxg2050`；TapTap tarball 发布命令已执行，正在等待 npm 单独要求的发布验证。
+- 用户完成网页登录后，`npm whoami` 确认为 `hxg2050`；TapTap tarball 发布命令随后要求单独的发布验证。
+- 用户完成单独发布验证后，npm 返回 `+ @pixifact/platform-taptap@0.22.0`；等待后台处理后，registry 可见新包。中文 GitHub Release 由草稿 `481864495` 公开。
+- workflow `49318594684` 的第二次运行成功：32 个测试文件 / 471 项测试及全部发布检查通过，跳过已发布四包，完成 Three、CLI 和脚手架的 Trusted Publishing。
+- 官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.0`；七个正式 tarball 的 SHA-1、SHA-512 与 SRI 均匹配。原有六包 provenance 的 subject digest、仓库、commit、tag 和 workflow 已核对；TapTap 首发使用账号认证，没有 provenance。
+- [GitHub Release v0.22.0](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0) 已公开，中英文 README、平台计划和发布记录已更新。部分正式 tarball 发布后短暂返回 404，已等待至全部可下载。
 
 ## Progress
 
 - [x] 核对当前版本和待发布功能。
 - [x] 生成并审阅版本改动。
 - [x] 提交并推送 tag，确认 CI 检查。
-- [ ] 完成 TapTap 首发与七包发布。
-- [ ] 创建 GitHub Release，更新发布记录。
+- [x] 完成 TapTap 首发与七包发布。
+- [x] 创建 GitHub Release，更新发布记录。
 
 ## Resume Protocol
 
@@ -59,12 +65,12 @@ Done:
 - 发布内容和 `0.22.0` 目标已确认。
 - 七包版本、依赖、changelog 和 lockfile 已生成并审阅。
 - 已推送 tag，CI 完整验证通过；三个已有包发布成功，TapTap 首发 tarball 与 CI 摘要一致。
+- 用户完成 npm 登录与发布验证，TapTap 首发完成；同一 CI 第二次运行成功发布剩余三包。
+- 七包版本与 latest、正式 tarball 和六包 provenance 均验证完成；中文 GitHub Release 已公开，发布记录已更新。
 
 Current State:
-- npm 登录完成；TapTap 首发命令在 session `75407` 等待发布验证。GitHub API 可使用现有 Git 凭据和系统代理。
+- `0.22.0` 七包发布完成。TapTap Trusted Publisher 尚未配置；这是新增持续发布权限，需用户确认后再设置。本次首发不代表新包 OIDC 已验证。
 
 Next:
-1. 用户完成 npm 单独的发布验证后，读取 session `75407`，核对 TapTap `0.22.0` 已发布。不要重复执行发布命令。
-2. 等待 registry 可见新包，重跑 workflow `49318594684` 的失败 job，完成剩余包发布；不要重建 tag 或再次升版。
-3. 核对七包目标版本与 latest，创建中文 GitHub Release，更新本计划、发布文档和中英文 README 的 TapTap 状态。
-4. 配置 TapTap Trusted Publisher 属于新增持续发布权限，展示准确仓库/workflow 配置并获得用户确认后再提交；本次首发不代表 OIDC 已验证。
+- 本次发布无剩余操作，不要重建 tag 或重复发布。
+- 后续自动发布前，在用户确认后配置 TapTap Trusted Publisher：GitHub Actions、`hxg2050/pixifact`、`publish.yml`、Environment 留空、允许 `npm publish`，并完成首次 OIDC 验证。
