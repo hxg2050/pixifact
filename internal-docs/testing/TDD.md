@@ -18,13 +18,16 @@
 
 | 文件 | 责任边界 | 当前覆盖重点 |
 | --- | --- | --- |
-| `tests/editor-vue-ui.test.ts` | Vue Editor UI / Pinia | Inspector preview / commit、手动刷新与 Pinia 项目数据边界 |
+| `tests/editor-vue-ui.test.ts` | Vue Editor UI / Pinia | Inspector preview / commit、节点 ID 编辑、手动刷新与 Pinia 项目数据边界 |
 | `tests/editor-external-sync.test.ts` | Editor 外部文件同步集成 | 最新 Scene revision、引用 Scene、配对脚本、图片字节与 Canvas 长驻 |
 | `tests/editor-scene-canvas.test.ts` | Editor authoring 画布几何 | 节点移动、resize、布局所有权、缩放、平移、适应窗口与视口尺寸变化 |
 | `tests/editor-scene-document.test.ts` | vNext `SceneDocument` | versioned auto-save、Undo / Redo、文件通知协调 |
 | `tests/editor-server.test.ts` | 浏览器 Editor 本地服务 | 项目索引、Scene versioned write、文件监听合并、project root guard |
 | `tests/project-file-tree.test.ts` | 浏览器 Editor 项目树与 runtime preview | 浏览器文件读取、Scene binding、Pixi 节点布局和图片 parser |
-| `tests/project-run-config.test.ts` | project run config service | `pixifact.project.json` 解析、path guard、run command 参数、summary 数据 |
+| `tests/project-config.test.ts` | project config service | `pixifact.project.json` 解析、默认值、path guard、resource pack 数据 |
+| `tests/unified-vite-platform.test.ts` | Vite 平台构建与代码分包 | 真实构建、CommonJS 产物执行、延迟加载、共享实例、重试、引用边界、sourcemap 与 watch |
+| `tests/three-runtime.test.ts` | 可选 Three / Pixi 共享 runtime | 渲染顺序、尺寸、销毁归属、真实 OrbitControls / Raycaster 和 UI 手势 |
+| `tests/three-resources.test.ts`、`tests/three-build.test.ts` | Three 资源与 Vite 三端构建 | 原生 transport、GLB 内嵌图片清理、真实三端构建与小游戏 CommonJS glTF/GLB 执行、2D 隔离 |
 | `tests/pixifact-cli.test.ts` | Pixifact CLI | summary、scene inspect/validate、Editor context 路由、path guard、旧 live 命令移除、exit code |
 | `tests/editor-session.test.ts` | Editor Host session / context | 单活动标签页接管、context auth、revision 一致性、session discovery |
 | `tests/editor-context.test.ts` | Editor context / selection | Scene 与节点 context、Compiler locator、外部 revision 选择重定位 |
@@ -48,7 +51,7 @@
    - compiler scene command / undo：`tests/compiler-scene-commands.test.ts`、`tests/editor-scene-document.test.ts`
    - runtime `Group` / compiler output：`tests/scene-compiler.test.ts` 和 sample project build
    - editor 本地服务 / runtime preview：`tests/editor-server.test.ts`、`tests/project-file-tree.test.ts`
-   - project run config：`tests/project-run-config.test.ts`
+   - project config：`tests/project-config.test.ts`
    - Vue editor store / Inspector：`tests/editor-vue-ui.test.ts`
    - CLI / Agent commands：`tests/pixifact-cli.test.ts`
 
@@ -165,6 +168,24 @@ bun run editor:frontend:build
 bunx --no-install vitest run tests/pixifact-cli.test.ts tests/editor-session.test.ts tests/editor-context.test.ts
 ```
 
+### 修改 Runtime 截图
+
+必须先覆盖：
+
+- Runtime client 使用当前 `app.stage`、`app.screen` 逻辑尺寸、`resolution: 1` 和 renderer background 生成 PNG data URL。
+- 注册 captureScreenshot 回调时使用插件的完整合成截图，保持 runtime id 与 Host PNG 验证协议。
+- Runtime Host 只接受专用 screenshot endpoint，并校验 runtime id、尺寸、PNG data URL 和 PNG 文件头。
+- Runtime Host 断连、超时或无效 PNG 时返回结构化失败，不返回部分图像。
+- CLI 的 `runtime screenshot` 默认写入项目根下 `.pixifact/runtime/frame.png`，显式 `--output` 可覆盖；两种路径都正确选择 runtime、创建父目录、写入 PNG，并在失败时不创建目标文件。
+- 截图不捕获浏览器 UI、HTML/CSS 或 Editor Authoring Preview。
+
+验证命令：
+
+```bash
+bunx --no-install vitest run tests/runtime-client.test.ts tests/runtime-session.test.ts tests/pixifact-cli.test.ts
+bun run build
+```
+
 ### 修改 compiler scene 内部命令
 
 必须先覆盖：
@@ -202,6 +223,7 @@ bun run build
 必须先覆盖：
 
 - 数据流写入 compiler scene document。
+- 节点 ID 使用 `setNodeId` Command，重复或空值不写入文件，成功后 selection 使用新的 locator。
 - 节点类型专属 display 字段过滤正确。
 - Pinia 只保存 UI 偏好。
 - 纯图标按钮有 `aria-label` 和 `title`。

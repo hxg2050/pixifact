@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPixifactAutomation } from './automation';
 import { hintForCommandError } from 'pixifact';
 import { CompileSceneError, compileScenes } from 'pixifact/compiler-node';
 import type { SceneValidationDiagnostic } from 'pixifact/compiler';
 import { startEditorServer } from './editorServer';
 import { captureEditorScreenshot, queryEditorContext } from './editorSession';
-import { queryRuntime, queryRuntimeList } from './runtimeSession';
+import { captureRuntimeScreenshot, queryRuntime, queryRuntimeList } from './runtimeSession';
+import { captureSceneScreenshot } from './sceneScreenshot';
 import type { RuntimeLogLevel, RuntimeRequest } from 'pixifact/runtime-dev';
 import {
     buildPixifactTarget,
@@ -23,6 +24,8 @@ type Automation = ReturnType<typeof createPixifactAutomation>;
 interface CliOptions {
     automation?: Automation;
     captureEditorScreenshot?: typeof captureEditorScreenshot;
+    captureRuntimeScreenshot?: typeof captureRuntimeScreenshot;
+    captureSceneScreenshot?: typeof captureSceneScreenshot;
     onDevEvent?: (event: PixifactDevEvent) => void;
     readEditorContext?: typeof queryEditorContext;
     listRuntimes?: typeof queryRuntimeList;
@@ -45,6 +48,9 @@ interface ParsedArgs {
     positionals: string[];
     flags: Record<string, string | true>;
 }
+
+const runtimeScreenshotDefaultOutput = '.pixifact/runtime/frame.png';
+const isCliEntrypoint = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 function parseArgs(argv: string[]): ParsedArgs {
     const positionals: string[] = [];
@@ -274,12 +280,38 @@ async function executeFileCommand(
     captureScreenshot: typeof captureEditorScreenshot = captureEditorScreenshot,
     listRuntimes: typeof queryRuntimeList = queryRuntimeList,
     sendRuntimeRequest: typeof queryRuntime = queryRuntime,
+    captureRuntime: typeof captureRuntimeScreenshot = captureRuntimeScreenshot,
+    captureScene: typeof captureSceneScreenshot = captureSceneScreenshot,
 ) {
     const [area, action] = positionals;
     const projectRoot = projectRootFlag(flags);
 
     if (area === 'runtime' && action === 'list') {
         return listRuntimes({ projectRoot });
+    }
+
+    if (area === 'runtime' && action === 'screenshot') {
+        assertAllowedFlags(flags, ['output', 'project-root', 'runtime'], 'runtime screenshot');
+        const output = flags.output === undefined
+            ? path.resolve(projectRoot, runtimeScreenshotDefaultOutput)
+            : path.resolve(requireFlag(flags, 'output'));
+        const screenshot = await captureRuntime({
+            projectRoot,
+            runtimeId: optionalFlag(flags, 'runtime'),
+        });
+        if (!screenshot.ok) return screenshot;
+        const capturedAt = new Date().toISOString();
+        fs.mkdirSync(path.dirname(output), { recursive: true });
+        fs.writeFileSync(output, screenshot.data);
+        return {
+            ok: true,
+            runtimeId: screenshot.runtimeId,
+            width: screenshot.width,
+            height: screenshot.height,
+            bytes: screenshot.data.byteLength,
+            output,
+            capturedAt,
+        };
     }
 
     if (area === 'runtime' && action !== undefined) {
@@ -409,6 +441,7 @@ async function executeFileCommand(
                     mode,
                     watching: true,
                     report: session.initialReport,
+                    urls: session.urls,
                 };
             } catch (error) {
                 if (error instanceof PixifactTargetError) {
@@ -463,10 +496,17 @@ async function executeFileCommand(
     }
 
     if (area === 'scene' && action === 'create') {
+        assertAllowedFlags(flags, ['project-root'], 'scene create');
+        const scenePath = positionals[2];
+        if (!scenePath) {
+            throw new Error('Scene create requires a project-relative .scene path.');
+        }
+        if (positionals[3] !== undefined) {
+            throw new Error('Scene create accepts exactly one scene path.');
+        }
         return automation.createScene({
             projectRoot,
-            scenePath: requireFlag(flags, 'scene'),
-            name: requireFlag(flags, 'name'),
+            scenePath,
         });
     }
 
@@ -492,6 +532,26 @@ async function executeFileCommand(
         });
     }
 
+    if (area === 'scene' && action === 'screenshot') {
+        assertAllowedFlags(flags, ['scene', 'output', 'project-root'], 'scene screenshot');
+        const scenePath = requireFlag(flags, 'scene');
+        const output = path.resolve(requireFlag(flags, 'output'));
+        const validation = await automation.validateCompilerScene({ projectRoot, scenePath });
+        if (!validation.ok) return validation;
+        const screenshot = await captureScene({ projectRoot, scenePath: validation.scene });
+        fs.mkdirSync(path.dirname(output), { recursive: true });
+        fs.writeFileSync(output, screenshot.data);
+        return {
+            ok: true,
+            scenePath: screenshot.scenePath,
+            revision: screenshot.revision,
+            width: screenshot.width,
+            height: screenshot.height,
+            bytes: screenshot.data.byteLength,
+            output,
+        };
+    }
+
     if (area === 'node' && action === 'inspect') {
         return automation.inspectNode({
             projectRoot,
@@ -514,6 +574,7 @@ export async function executePixifactCli(argv: string[], options: CliOptions = {
                         'summary',
                         'scene inspect --scene <scene-path>',
                         'scene validate --scene <scene-path>',
+                        'scene screenshot --scene <scene-path> --output <png-path>',
                         'compile-scenes',
                         'validate [--mode <vite-mode>]',
                         'build [--mode <vite-mode>]',
@@ -525,6 +586,7 @@ export async function executePixifactCli(argv: string[], options: CliOptions = {
                     runtimeCommands: [
                         'runtime list',
                         'runtime tree [--output <json-path>] [--runtime <runtime-id>]',
+                        'runtime screenshot [--output <png-path>] [--runtime <runtime-id>]',
                         'runtime node <pixi-uid> [--runtime <runtime-id>]',
                         'runtime state [--runtime <runtime-id>]',
                         'runtime logs [--after <seq>] [--level <level>] [--runtime <runtime-id>]',
@@ -538,16 +600,41 @@ export async function executePixifactCli(argv: string[], options: CliOptions = {
                         'editor',
                         'editor context',
                         'editor screenshot --output <png-path>',
-                        'scene create --scene <scene-path> --name <SceneName>',
+                        'scene create <scene-path>',
                         'node inspect --scene <scene-path> --node <locator>',
                     ],
                     nodeLocatorSource: 'scene inspect --scene <scene-path> returns node locator values',
                     defaults: {
                         projectRoot: 'current working directory',
+                        runtimeScreenshotOutput: runtimeScreenshotDefaultOutput,
                     },
                 }),
                 stderr: '',
             };
+        }
+
+        if (isCliEntrypoint
+            && parsed.positionals.length === 1
+            && parsed.positionals[0] === 'dev'
+            && !process.execArgv.some((arg) => /^--inspect(?:-brk|-wait)?(?:=|$)/.test(arg))) {
+            assertAllowedFlags(parsed.flags, ['mode', 'project-root'], 'dev');
+            const child = Bun.spawn([
+                process.execPath,
+                ...process.execArgv,
+                '--inspect=0.0.0.0:0',
+                fileURLToPath(import.meta.url),
+                ...argv,
+            ], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
+            const interrupt = () => child.kill('SIGINT');
+            const terminate = () => child.kill('SIGTERM');
+            process.on('SIGINT', interrupt);
+            process.on('SIGTERM', terminate);
+            try {
+                return { exitCode: await child.exited, stdout: '', stderr: '' };
+            } finally {
+                process.off('SIGINT', interrupt);
+                process.off('SIGTERM', terminate);
+            }
         }
 
         const automation = options.automation ?? createPixifactAutomation();
@@ -561,6 +648,8 @@ export async function executePixifactCli(argv: string[], options: CliOptions = {
             options.captureEditorScreenshot,
             options.listRuntimes,
             options.queryRuntime,
+            options.captureRuntimeScreenshot,
+            options.captureSceneScreenshot,
         );
         if (isFailedResult(result)) {
             return {
@@ -587,7 +676,7 @@ export async function executePixifactCli(argv: string[], options: CliOptions = {
     }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isCliEntrypoint) {
     const result = await executePixifactCli(process.argv.slice(2), {
         onDevEvent: (event) => process.stdout.write(jsonLine(event)),
     });

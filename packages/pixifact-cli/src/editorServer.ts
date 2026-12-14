@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import childProcess from 'node:child_process';
+import { promisify } from 'node:util';
 import {
     normalizeSceneAssetId,
     pairedSceneScriptPath,
@@ -34,6 +35,14 @@ export interface EditorServerSession {
 interface EditorProjectFile {
     kind: 'image' | 'scene' | 'script' | 'file';
     path: string;
+}
+
+interface EditorUiState {
+    assetTreeExpandedDirectories?: string[];
+    autoSave: boolean;
+    theme: 'system' | 'light' | 'dark';
+    openScenePaths?: string[];
+    activeScenePath?: string;
 }
 
 interface BunServer {
@@ -130,8 +139,8 @@ function listProjectFiles(projectRoot: string) {
     return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-function readProjectSceneBindings(projectRoot: string) {
-    const scenePaths = listProjectFiles(projectRoot)
+function readProjectSceneBindings(projectRoot: string, files: readonly EditorProjectFile[]) {
+    const scenePaths = files
         .filter((file) => file.kind === 'scene')
         .map((file) => normalizeSceneAssetId(file.path));
     return extractSceneScriptInterfaces(scenePaths.map((scene) => {
@@ -163,6 +172,56 @@ function requestPath(url: URL) {
     return url.searchParams.get('path') ?? '';
 }
 
+function editorUiStatePath(projectRoot: string) {
+    return path.join(projectRoot, '.pixifact', 'editor', 'ui-state.json');
+}
+
+function parseEditorUiState(value: unknown): EditorUiState {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('Editor UI state must be a JSON object.');
+    }
+    const directories = (value as Record<string, unknown>).assetTreeExpandedDirectories;
+    const autoSave = (value as Record<string, unknown>).autoSave;
+    const theme = (value as Record<string, unknown>).theme;
+    const openScenePaths = (value as Record<string, unknown>).openScenePaths;
+    const activeScenePath = (value as Record<string, unknown>).activeScenePath;
+    if (directories !== undefined && (!Array.isArray(directories) || directories.some((directory) => typeof directory !== 'string'))) {
+        throw new Error('Editor UI state assetTreeExpandedDirectories must be a string array.');
+    }
+    if (autoSave !== undefined && typeof autoSave !== 'boolean') {
+        throw new Error('Editor UI state autoSave must be a boolean.');
+    }
+    if (theme !== undefined && theme !== 'system' && theme !== 'light' && theme !== 'dark') {
+        throw new EditorRequestError(400, 'Editor UI state theme must be system, light, or dark.');
+    }
+    if (openScenePaths !== undefined && (!Array.isArray(openScenePaths) || openScenePaths.some((scenePath) => typeof scenePath !== 'string'))) {
+        throw new Error('Editor UI state openScenePaths must be a string array.');
+    }
+    if (activeScenePath !== undefined && typeof activeScenePath !== 'string') {
+        throw new Error('Editor UI state activeScenePath must be a string.');
+    }
+    return {
+        ...(directories === undefined ? {} : { assetTreeExpandedDirectories: directories }),
+        autoSave: autoSave ?? false,
+        theme: theme ?? 'dark',
+        ...(openScenePaths === undefined ? {} : { openScenePaths }),
+        ...(activeScenePath === undefined ? {} : { activeScenePath }),
+    };
+}
+
+function readEditorUiState(projectRoot: string): EditorUiState {
+    const statePath = editorUiStatePath(projectRoot);
+    if (!fs.existsSync(statePath)) return { autoSave: false, theme: 'dark' };
+    return parseEditorUiState(JSON.parse(fs.readFileSync(statePath, 'utf8')));
+}
+
+function writeEditorUiState(projectRoot: string, state: EditorUiState) {
+    const statePath = editorUiStatePath(projectRoot);
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    fs.writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8');
+    return state;
+}
+
 async function readJsonBody(request: Request) {
     const value = await request.json();
     if (!value || typeof value !== 'object') {
@@ -191,12 +250,27 @@ function serveStaticFile(staticRoot: string, pathname: string) {
 export function createEditorProjectService(options: EditorProjectServiceOptions) {
     const projectRoot = fs.realpathSync(options.projectRoot);
     const staticRoot = fs.realpathSync(options.staticRoot);
+    let files: EditorProjectFile[] | undefined;
+    let bindings: ReturnType<typeof readProjectSceneBindings> | undefined;
+
+    function invalidate(changedPath: string) {
+        const known = files?.some((file) => file.path === changedPath);
+        const entry = fs.statSync(path.resolve(projectRoot, changedPath), { throwIfNoEntry: false });
+        if (!known || !entry?.isFile()) files = undefined;
+        if (!known || !entry?.isFile() || scriptExtensions.has(path.extname(changedPath))) {
+            bindings = undefined;
+        }
+    }
 
     async function fetch(request: Request): Promise<Response> {
         try {
             const url = new URL(request.url);
             if (url.pathname === '/api/project' && request.method === 'GET') {
-                const files = listProjectFiles(projectRoot);
+                if (url.searchParams.get('refresh') === '1') {
+                    files = undefined;
+                    bindings = undefined;
+                }
+                files ??= listProjectFiles(projectRoot);
                 return jsonResponse({
                     name: path.basename(projectRoot),
                     root: projectRoot,
@@ -204,6 +278,17 @@ export function createEditorProjectService(options: EditorProjectServiceOptions)
                     scenes: files.filter((file) => file.kind === 'scene').map((file) => file.path),
                     images: files.filter((file) => file.kind === 'image').map((file) => file.path),
                 });
+            }
+            if (url.pathname === '/api/editor-ui-state' && request.method === 'GET') {
+                return jsonResponse(readEditorUiState(projectRoot));
+            }
+            if (url.pathname === '/api/editor-ui-state' && request.method === 'PUT') {
+                const body = await readJsonBody(request);
+                const state = parseEditorUiState(body);
+                if (!state.assetTreeExpandedDirectories || typeof body.autoSave !== 'boolean' || body.theme === undefined) {
+                    throw new EditorRequestError(400, 'Editor UI state requires assetTreeExpandedDirectories, autoSave, and theme.');
+                }
+                return jsonResponse(writeEditorUiState(projectRoot, state));
             }
             if (url.pathname === '/api/scene' && request.method === 'GET') {
                 const scenePath = requestPath(url);
@@ -214,7 +299,9 @@ export function createEditorProjectService(options: EditorProjectServiceOptions)
                 return jsonResponse({ path: scenePath, source, version: sceneVersion(source) });
             }
             if (url.pathname === '/api/scene-bindings' && request.method === 'GET') {
-                return jsonResponse(readProjectSceneBindings(projectRoot));
+                files ??= listProjectFiles(projectRoot);
+                bindings ??= readProjectSceneBindings(projectRoot, files);
+                return jsonResponse(await bindings);
             }
             if (url.pathname === '/api/scene' && request.method === 'PUT') {
                 const scenePath = requestPath(url);
@@ -231,6 +318,7 @@ export function createEditorProjectService(options: EditorProjectServiceOptions)
                     throw new EditorRequestError(409, 'Scene file version changed.');
                 }
                 fs.writeFileSync(filePath, body.source, 'utf8');
+                invalidate(scenePath);
                 return jsonResponse({ path: scenePath, version: sceneVersion(body.source) });
             }
             if (url.pathname === '/api/file' && request.method === 'GET') {
@@ -239,8 +327,32 @@ export function createEditorProjectService(options: EditorProjectServiceOptions)
                 return new Response(fs.readFileSync(filePath), {
                     headers: {
                         'content-type': contentTypes[extension] ?? 'application/octet-stream',
+                        'cache-control': 'no-store',
                     },
                 });
+            }
+            if (url.pathname === '/api/open-file' && request.method === 'POST') {
+                if (request.headers.get('origin') !== url.origin) {
+                    throw new EditorRequestError(403, '资源打开请求必须来自当前 Editor。');
+                }
+                let filePath: string;
+                try {
+                    filePath = resolveInsideRoot(projectRoot, requestPath(url));
+                    if (!fs.statSync(filePath).isFile()) {
+                        throw new EditorRequestError(400, '只能使用系统默认程序打开项目内的文件。');
+                    }
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                        throw new EditorRequestError(404, '资源文件不存在，请刷新资产列表。');
+                    }
+                    throw error;
+                }
+                try {
+                    await openSystemFile(filePath);
+                } catch (error) {
+                    throw new EditorRequestError(500, `无法使用系统默认程序打开文件：${error instanceof Error ? error.message : String(error)}`);
+                }
+                return jsonResponse({ ok: true });
             }
             if (url.pathname.startsWith('/api/')) {
                 return jsonResponse({ ok: false, error: 'Editor API route was not found.' }, 404);
@@ -254,11 +366,21 @@ export function createEditorProjectService(options: EditorProjectServiceOptions)
         }
     }
 
-    return { fetch };
+    return { fetch, invalidate };
 }
 
 function defaultEditorStaticRoot() {
     return path.resolve(import.meta.dir, '..', 'editor');
+}
+
+async function openSystemFile(filePath: string) {
+    const command = process.platform === 'win32'
+        ? [
+            'powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+            `Start-Process -FilePath ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(filePath).toString('base64')}'))) -ErrorAction Stop`,
+        ]
+        : [process.platform === 'darwin' ? 'open' : 'xdg-open', filePath];
+    await promisify(childProcess.execFile)(command[0], command.slice(1), { windowsHide: true });
 }
 
 function openBrowser(url: string) {
@@ -267,16 +389,19 @@ function openBrowser(url: string) {
         : process.platform === 'win32'
             ? ['cmd', '/c', 'start', '', url]
             : ['xdg-open', url];
-    spawn(command[0], command.slice(1), { detached: true, stdio: 'ignore' }).unref();
+    childProcess.spawn(command[0], command.slice(1), { detached: true, stdio: 'ignore' }).unref();
 }
 
 export function watchEditorProject(projectRoot: string, onProjectFileChanged: (path: string) => void) {
     const changedPathTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    const watcher = fs.watch(projectRoot, { recursive: true }, (_event, fileName) => {
+    const watcher = fs.watch(projectRoot, { recursive: true }, (event, fileName) => {
         if (!fileName) return;
         const filePath = String(fileName);
+        if (filePath.split(/[\\/]/).some((segment) => ignoredDirectories.has(segment))) {
+            return;
+        }
         const absolutePath = path.resolve(projectRoot, filePath);
-        if (fs.existsSync(absolutePath) && fs.statSync(absolutePath).isDirectory()) {
+        if (event !== 'rename' && fs.existsSync(absolutePath) && fs.statSync(absolutePath).isDirectory()) {
             return;
         }
         const changedPath = filePath.split(path.sep).join('/');
@@ -342,7 +467,10 @@ export async function startEditorServer(options: StartEditorOptions): Promise<Ed
             },
         },
     });
-    const stopWatcher = watchEditorProject(projectRoot, hostSession.notifyProjectFileChanged);
+    const stopWatcher = watchEditorProject(projectRoot, (changedPath) => {
+        service.invalidate(changedPath);
+        hostSession.notifyProjectFileChanged(changedPath);
+    });
     const url = `http://${server.hostname}:${server.port}`;
     const descriptor: EditorSessionDescriptor = {
         protocolVersion: editorSessionProtocolVersion,

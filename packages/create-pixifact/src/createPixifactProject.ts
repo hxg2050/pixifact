@@ -1,20 +1,24 @@
+import { execFile } from 'node:child_process';
 import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const runFile = promisify(execFile);
+
+export type PixifactProjectTemplate = 'minimal' | 'game';
 
 export interface CreatePixifactProjectOptions {
     cwd?: string;
     name: string;
-    template?: 'minimal';
+    template?: PixifactProjectTemplate;
 }
 
 export interface CreatePixifactProjectResult {
     name: string;
     root: string;
-    template: 'minimal';
+    template: PixifactProjectTemplate;
 }
-
-const defaultPort = 5177;
 
 function packageDirectory() {
     const currentFile = fileURLToPath(import.meta.url);
@@ -24,8 +28,15 @@ function packageDirectory() {
         : path.resolve(currentFile, '..');
 }
 
-function templateDirectory(template: 'minimal') {
+function templateDirectory(template: PixifactProjectTemplate) {
     return path.join(packageDirectory(), 'templates', template);
+}
+
+function skillDirectory() {
+    const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
+    return path.basename(currentDirectory) === 'src'
+        ? path.resolve(currentDirectory, '../../../skills/pixifact')
+        : path.join(currentDirectory, 'skills/pixifact');
 }
 
 function projectDisplayName(name: string) {
@@ -75,13 +86,18 @@ export async function createPixifactProject(options: CreatePixifactProjectOption
     const projectJsonPath = path.join(projectRoot, 'pixifact.project.json');
     const projectJson = JSON.parse(await readFile(projectJsonPath, 'utf8')) as Record<string, unknown>;
     projectJson.name = projectDisplayName(options.name);
-    projectJson.run = {
-        command: 'bun',
-        args: ['run', 'dev'],
-        cwd: '.',
-        url: `http://127.0.0.1:${defaultPort}`,
-    };
     await writeJson(projectJsonPath, projectJson);
+
+    await cp(skillDirectory(), path.join(projectRoot, '.agents/skills/pixifact'), { recursive: true });
+    await writeFile(path.join(projectRoot, '.gitignore'), [
+        'node_modules/',
+        'dist/',
+        '.pixifact/',
+        '.env.local',
+        '.env.*.local',
+        '',
+    ].join('\n'), 'utf8');
+    await runFile('git', ['init', '--quiet'], { cwd: projectRoot });
 
     return {
         name: options.name,

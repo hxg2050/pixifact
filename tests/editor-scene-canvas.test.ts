@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Graphics } from 'pixi.js';
+import { Container, Graphics, Rectangle } from 'pixi.js';
 import { parseSceneTemplate } from 'pixifact/compiler';
 import { SceneDocument } from '../apps/editor/src/document/SceneDocument';
 import {
@@ -9,12 +9,75 @@ import {
     resizeLayoutManagedSceneCanvasGeometry,
     resizeSceneCanvasView,
     resizeSceneCanvasGeometry,
+    cycleSceneCanvasSelection,
+    sceneCanvasHitTestOrder,
+    sceneCanvasEventTargetIsWithinNode,
     sceneCanvasNodePositionIsLayoutManaged,
+    sceneCanvasNodeCanStartDrag,
     zoomSceneCanvasView,
 } from '../apps/editor/src/preview/sceneCanvasGeometry';
 import { redrawSceneCanvasGraphics } from '../apps/editor/src/preview/sceneCanvasGraphics';
 
 describe('Editor Scene canvas geometry', () => {
+    it('only starts node dragging from the currently selected node', () => {
+        expect(sceneCanvasNodeCanStartDrag(undefined, '0:panel')).toBe(false);
+        expect(sceneCanvasNodeCanStartDrag('0:title', '0:panel')).toBe(false);
+        expect(sceneCanvasNodeCanStartDrag('0:panel', '0:panel')).toBe(true);
+        expect(sceneCanvasNodeCanStartDrag('0:panel', '1:panel')).toBe(false);
+    });
+
+    it('allows the selected node to drag through a covering node', () => {
+        expect(sceneCanvasNodeCanStartDrag(
+            '0:child',
+            '1:actionArea',
+            ['1:actionArea', '0:child'],
+        )).toBe(true);
+        expect(sceneCanvasNodeCanStartDrag(
+            '0:child',
+            '1:actionArea',
+            ['1:actionArea'],
+        )).toBe(false);
+    });
+
+    it('allows a selected container to start dragging from a descendant target', () => {
+        const parent = new Container();
+        const child = new Container();
+        parent.addChild(child);
+
+        expect(sceneCanvasEventTargetIsWithinNode(parent, parent)).toBe(true);
+        expect(sceneCanvasEventTargetIsWithinNode(parent, child)).toBe(true);
+        expect(sceneCanvasEventTargetIsWithinNode(child, parent)).toBe(false);
+
+        parent.destroy({ children: true });
+    });
+
+    it('collects overlapping nodes from front to back and cycles at one point', () => {
+        const root = new Container();
+        const back = new Container();
+        back.hitArea = new Rectangle(0, 0, 100, 100);
+        const front = new Container();
+        front.hitArea = new Rectangle(0, 0, 100, 100);
+        root.addChild(back, front);
+        const nodes = new Map([
+            ['0:back', back],
+            ['1:front', front],
+        ]);
+
+        const candidates = sceneCanvasHitTestOrder(root, nodes, { x: 40, y: 40 });
+        expect(candidates).toEqual(['1:front', '0:back']);
+
+        const first = cycleSceneCanvasSelection(candidates, { x: 40, y: 40 }, undefined, undefined)!;
+        expect(first.locator).toBe('1:front');
+        const second = cycleSceneCanvasSelection(candidates, { x: 40, y: 40 }, first.cycle, first.locator)!;
+        expect(second.locator).toBe('0:back');
+        const third = cycleSceneCanvasSelection(candidates, { x: 40, y: 40 }, second.cycle, second.locator)!;
+        expect(third.locator).toBe('1:front');
+
+        const newPoint = cycleSceneCanvasSelection(candidates, { x: 41, y: 40 }, third.cycle, third.locator)!;
+        expect(newPoint.locator).toBe('1:front');
+        root.destroy({ children: true });
+    });
+
     it('fits a Scene in the viewport without scaling it above 100%', () => {
         expect(fitSceneCanvasView(
             { width: 1_000, height: 600 },
@@ -88,11 +151,12 @@ describe('Editor Scene canvas geometry', () => {
                 version: 'sha256:after',
             })),
         };
-        const document = await SceneDocument.open('src/scenes/Menu.scene', api);
+        const document = await SceneDocument.open('src/scenes/Menu.scene', api, { autoSave: true });
         const changes = moveSceneCanvasGeometry(
             { x: 20, y: 10, width: 100, height: 60 },
             { x: 20, y: 10, width: 100, height: 60 },
             { x: 12, y: -4 },
+            'xy',
         )!;
 
         await document.commitCommand({
@@ -121,6 +185,7 @@ describe('Editor Scene canvas geometry', () => {
             { x: 20, y: 10 },
             { x: 20, y: 10, width: 100, height: 60 },
             { x: 12, y: -4 },
+            'xy',
         )).toEqual([
             { prop: 'x', value: 32 },
             { prop: 'y', value: 6 },
@@ -130,7 +195,46 @@ describe('Editor Scene canvas geometry', () => {
             { x: 20, y: 10 },
             { x: 20, y: 10, width: 100, height: 60 },
             { x: 0.001, y: 0.001 },
+            'xy',
         )).toEqual([]);
+    });
+
+    it('constrains move handles to one axis while the center moves both', () => {
+        const props = { x: 20, y: 10 };
+        const geometry = { x: 20, y: 10, width: 100, height: 60 };
+        const delta = { x: 12, y: -4 };
+
+        expect(moveSceneCanvasGeometry(props, geometry, delta, 'x')).toEqual([
+            { prop: 'x', value: 32 },
+        ]);
+        expect(moveSceneCanvasGeometry(props, geometry, delta, 'y')).toEqual([
+            { prop: 'y', value: 6 },
+        ]);
+        expect(moveSceneCanvasGeometry(props, geometry, delta, 'xy')).toEqual([
+            { prop: 'x', value: 32 },
+            { prop: 'y', value: 6 },
+        ]);
+    });
+
+    it('keeps the other layout axis unchanged when moving one axis', () => {
+        const props = { left: 20, right: 30, top: 10, bottom: 15 };
+        const geometry = { x: 20, y: 10, width: 350, height: 215 };
+        const delta = { x: 12, y: -4 };
+
+        expect(moveSceneCanvasGeometry(props, geometry, delta, 'x')).toEqual([
+            { prop: 'left', value: 32 },
+            { prop: 'right', value: 18 },
+        ]);
+        expect(moveSceneCanvasGeometry(props, geometry, delta, 'y')).toEqual([
+            { prop: 'top', value: 6 },
+            { prop: 'bottom', value: 19 },
+        ]);
+        expect(moveSceneCanvasGeometry(
+            { horizontal: { kind: 'binding', path: ['offset'] }, y: 10 },
+            geometry,
+            delta,
+            'y',
+        )).toEqual([{ prop: 'y', value: 6 }]);
     });
 
     it('moves frame-layout nodes without replacing their constraints', () => {
@@ -138,6 +242,7 @@ describe('Editor Scene canvas geometry', () => {
             { left: 20, right: 30, top: 10, bottom: 15 },
             { x: 20, y: 10, width: 350, height: 215 },
             { x: 12, y: -4 },
+            'xy',
         )).toEqual([
             { prop: 'left', value: 32 },
             { prop: 'right', value: 18 },
@@ -209,6 +314,7 @@ describe('Editor Scene canvas geometry', () => {
             { horizontal: { kind: 'binding', path: ['offset'] }, y: 10 },
             { x: 20, y: 10, width: 100, height: 60 },
             { x: 12, y: 0 },
+            'xy',
         )).toBeUndefined();
     });
 

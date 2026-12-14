@@ -1,9 +1,14 @@
 import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import MagicString from 'magic-string';
 import {
     loadEnv,
+    parseAst,
+    Visitor,
     type ConfigEnv,
+    type ESTree,
     type Plugin,
     type ResolvedConfig,
     type UserConfig,
@@ -18,6 +23,8 @@ import { compileScenes, generatedSceneAssetsFileName } from '../compiler/compile
 export type PixifactPlatform = 'web' | 'wechat' | 'douyin';
 
 export interface PixifactPluginOptions {
+    /** Code subpackage names mapped to project-relative TypeScript/JavaScript entries. */
+    codePackages?: Record<string, string>;
     projectRoot?: string | URL;
 }
 
@@ -46,6 +53,7 @@ interface PreparedAsset {
 }
 
 interface PixifactPluginState {
+    codePackages: Map<string, string>;
     config?: PixifactProjectConfig;
     env?: Record<string, string>;
     mode?: string;
@@ -77,14 +85,16 @@ const descriptors: Record<Exclude<PixifactPlatform, 'web'>, PlatformDescriptor> 
 const virtualPlatformId = '\0pixifact:platform';
 const virtualAssetsId = '\0pixifact:assets';
 const virtualScenesId = '\0pixifact:scenes';
+const virtualCodeLoaderId = '\0pixifact:code-loader';
 
 export function pixifact(options: PixifactPluginOptions = {}): Plugin[] {
-    const state: PixifactPluginState = {};
+    const state: PixifactPluginState = { codePackages: new Map() };
     return [
         scenePlugin(state, options),
         platformPlugin(state),
         assetsPlugin(state),
         resourcePlugin(state),
+        codePackagesPlugin(state),
         miniGamePlugin(state),
     ];
 }
@@ -98,7 +108,7 @@ function scenePlugin(state: PixifactPluginState, options: PixifactPluginOptions)
             const platform = required(state.platform);
             const output = platform === 'web'
                 ? {}
-                : miniGameBuildConfig(projectRoot, platform, config);
+                : miniGameBuildConfig(projectRoot, platform, config, state.codePackages.size > 0);
             return {
                 ...output,
                 root: projectRoot,
@@ -184,11 +194,120 @@ function resourcePlugin(state: PixifactPluginState): Plugin {
             }
             if (platform !== 'web') {
                 for (const pack of localPacks(required(state.config))) {
+                    if (state.codePackages.has(pack)) continue;
                     this.emitFile({
                         type: 'asset',
                         fileName: path.posix.join('subpackages', pack, 'game.js'),
                         source: '// Pixifact asset-only subpackage.\n',
                     });
+                }
+            }
+        },
+    };
+}
+
+function codePackagesPlugin(state: PixifactPluginState): Plugin {
+    return {
+        name: 'pixifact-code-packages',
+        apply: 'build',
+        enforce: 'post',
+        async buildStart(input) {
+            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            const entries = typeof input.input === 'string' ? [input.input]
+                : Array.isArray(input.input) ? input.input : Object.values(input.input);
+            const entryIds = await Promise.all(entries.map(async entry => (await this.resolve(entry))?.id));
+            for (const [name, id] of state.codePackages) {
+                if (entryIds.includes(id)) {
+                    this.error(`代码分包 ${name} 不能使用应用主入口 ${id}。`);
+                }
+                this.emitFile({ type: 'chunk', id, fileName: `subpackages/${name}/game.js`, preserveSignature: 'strict' });
+            }
+        },
+        resolveId(id) {
+            return id === virtualCodeLoaderId ? id : undefined;
+        },
+        load(id) {
+            if (id !== virtualCodeLoaderId) return;
+            const api = state.platform === 'wechat' ? 'wx' : 'tt';
+            return [
+                "import { createMiniGameSubpackageLoader } from 'pixifact/internal/minigame';",
+                `export const loadCodePackage = createMiniGameSubpackageLoader(() => ${api}, ${JSON.stringify(state.platform)});`,
+            ].join('\n');
+        },
+        async transform(code, id) {
+            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            // Native require() loads chunks. Vite's browser preload/error helper
+            // would otherwise access Event/window and mask module exceptions.
+            if (id === '\0vite/preload-helper.js') {
+                return 'export function __vitePreload(load) { return load(); }';
+            }
+            if (!code.includes('import')) return;
+            const source = parseAst(code);
+            const dynamicImports: { node: ESTree.ImportExpression; specifier: string }[] = [];
+            const identifiers = new Set<string>();
+            new Visitor({
+                Identifier(node) { identifiers.add(node.name); },
+                ImportExpression(node) {
+                    const argument = node.source;
+                    const specifier = argument.type === 'TemplateLiteral' && argument.expressions.length === 0
+                        ? argument.quasis[0]!.value.cooked : argument.type === 'Literal' ? argument.value : undefined;
+                    if (typeof specifier === 'string') dynamicImports.push({ node, specifier });
+                },
+            }).visit(source);
+            const specifiers = new Set(dynamicImports.map(({ specifier }) => specifier));
+            const packagesById = new Map([...state.codePackages].map(([name, entry]) => [entry, name]));
+            const imports = new Map<string, string>();
+            for (const specifier of specifiers) {
+                const resolved = await this.resolve(specifier, id);
+                const name = resolved && packagesById.get(resolved.id);
+                if (name) imports.set(specifier, name);
+            }
+            if (imports.size === 0) return;
+            let loader = '__pixifactLoadCodePackage';
+            while (identifiers.has(loader)) loader += '_';
+            const transformed = new MagicString(code);
+            for (const { node, specifier } of dynamicImports) {
+                const name = imports.get(specifier);
+                if (name) {
+                    transformed.appendLeft(node.start, `${loader}(${JSON.stringify(name)}).then(() => `);
+                    transformed.appendRight(node.end, ')');
+                }
+            }
+            transformed.appendLeft(source.body[0]!.start,
+                `import { loadCodePackage as ${loader} } from ${JSON.stringify(virtualCodeLoaderId)};\n`);
+            return { code: transformed.toString(), map: transformed.generateMap({ source: id, includeContent: true, hires: true }) };
+        },
+        buildEnd(error) {
+            if (error || state.platform === 'web' || state.codePackages.size === 0) return;
+            const packagesById = new Map([...state.codePackages].map(([name, id]) => [id, name]));
+            for (const root of this.getModuleIds()) {
+                if (!this.getModuleInfo(root)?.isEntry) continue;
+                const owner = packagesById.get(root);
+                const visited = new Set<string>();
+                const visit = (id: string) => {
+                    if (visited.has(id)) return;
+                    visited.add(id);
+                    for (const dependency of this.getModuleInfo(id)?.importedIds ?? []) {
+                        const name = packagesById.get(dependency);
+                        if (name && name !== owner) {
+                            this.error(`不能静态引用代码分包 ${name}（${id}）；请从主包使用 import() 加载分包入口。`);
+                        }
+                        visit(dependency);
+                    }
+                };
+                visit(root);
+            }
+        },
+        generateBundle(_options, bundle) {
+            if (state.platform === 'web' || state.codePackages.size === 0) return;
+            for (const chunk of Object.values(bundle)) {
+                if (chunk.type !== 'chunk') continue;
+                const owner = chunk.fileName.match(/^subpackages\/([^/]+)\//)?.[1];
+                for (const dependency of [...chunk.imports, ...chunk.dynamicImports]) {
+                    const name = dependency.match(/^subpackages\/([^/]+)\//)?.[1];
+                    if (name && owner && name !== owner) {
+                        this.error(`代码分包 ${owner} 不能引用分包 ${name}；请由主包发起分包加载。`);
+                    }
                 }
             }
         },
@@ -211,10 +330,12 @@ function miniGamePlugin(state: PixifactPluginState): Plugin {
             ) as Record<string, unknown>;
             if (gameJson[descriptor.subpackageProperty] !== undefined) {
                 throw new Error(
-                    `platforms/${platform}/game.json must not declare ${descriptor.subpackageProperty}; Pixifact manages resource subpackages.`,
+                    `platforms/${platform}/game.json 的 ${descriptor.subpackageProperty} 由 Pixifact 根据资源包和代码分包生成，不能在源模板中重复声明。`,
                 );
             }
-            gameJson[descriptor.subpackageProperty] = localPacks(required(state.config)).map((name) => ({
+            gameJson[descriptor.subpackageProperty] = [...new Set([
+                ...localPacks(required(state.config)), ...state.codePackages.keys(),
+            ])].map((name) => ({
                 name,
                 root: `subpackages/${name}`,
             }));
@@ -273,7 +394,7 @@ async function configureState(
     env: ConfigEnv,
 ) {
     const configuredRoot = options.projectRoot ?? config.root;
-    const projectRoot = path.resolve(projectRootPath(configuredRoot));
+    const projectRoot = realpathSync(path.resolve(projectRootPath(configuredRoot)));
     const loaded = loadPixifactEnv(projectRoot, env.mode);
     state.projectRoot = projectRoot;
     state.mode = env.mode;
@@ -282,12 +403,28 @@ async function configureState(
     state.config = parsePixifactProjectConfig(JSON.parse(
         await readFile(path.join(projectRoot, pixifactProjectConfigFileName), 'utf8'),
     ));
+    state.codePackages = new Map();
+    for (const [name, entry] of Object.entries(options.codePackages ?? {})) {
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
+            throw new Error(`代码分包名称 ${name} 只能包含字母、数字、连字符和下划线，并以字母或数字开头。`);
+        }
+        const absolute = realpathSync(path.resolve(projectRoot, entry)).replaceAll(path.sep, '/');
+        const relative = path.relative(projectRoot, absolute);
+        if (path.isAbsolute(entry) || relative.startsWith(`..${path.sep}`) || relative === '..') {
+            throw new Error(`代码分包 ${name} 的入口必须位于项目内并使用项目相对路径。`);
+        }
+        if ([...state.codePackages.values()].includes(absolute)) {
+            throw new Error(`代码分包 ${name} 重复声明入口 ${entry}。`);
+        }
+        state.codePackages.set(name, absolute);
+    }
 }
 
 function miniGameBuildConfig(
     projectRoot: string,
     platform: Exclude<PixifactPlatform, 'web'>,
     config: UserConfig,
+    hasCodePackages: boolean,
 ): UserConfig {
     const descriptor = descriptors[platform];
     return {
@@ -300,19 +437,27 @@ function miniGameBuildConfig(
         build: {
             assetsInlineLimit: 0,
             modulePreload: false,
-            rollupOptions: {
-                ...config.build?.rollupOptions,
-                input: config.build?.rollupOptions?.input ?? path.join(projectRoot, 'src/main.ts'),
+            rolldownOptions: {
+                ...config.build?.rolldownOptions,
+                ...(hasCodePackages ? {
+                    preserveEntrySignatures: 'strict' as const,
+                } : {}),
+                input: config.build?.rolldownOptions?.input ?? path.join(projectRoot, 'src/main.ts'),
                 output: {
-                    ...(Array.isArray(config.build?.rollupOptions?.output)
+                    ...(Array.isArray(config.build?.rolldownOptions?.output)
                         ? {}
-                        : config.build?.rollupOptions?.output),
+                        : config.build?.rolldownOptions?.output),
                     banner: [
                         'var Intl=globalThis.Intl||{};',
                         `var navigator=globalThis.navigator||(globalThis.navigator={gpu:null,userAgent:${JSON.stringify(descriptor.userAgent)}});`,
                     ].join('\n'),
                     entryFileNames: 'game.js',
-                    format: 'iife',
+                    format: hasCodePackages ? 'cjs' : 'iife',
+                    ...(hasCodePackages ? {
+                        chunkFileNames: 'chunks/[name]-[hash].js',
+                        codeSplitting: true,
+                        dynamicImportInCjs: false,
+                    } : {}),
                 },
             },
             target: descriptor.ecmascriptTarget,

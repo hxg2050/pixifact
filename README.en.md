@@ -17,6 +17,7 @@ Pixifact focuses on one capability: AI-operable Scene authoring. Agent orchestra
 - [Agent Runtime](./docs/en/runtime-agent.md): how external agents observe and operate a running Vite Web game.
 - [WeChat Mini Game Builds](./docs/en/wechat-minigame.md): Vite modes, optional platform package, resource delivery, and build output.
 - [Douyin Mini Game Builds](./docs/en/douyin-minigame.md): Vite modes, optional platform package, resource delivery, and build output.
+- [Three.js Plugin](./docs/en/three.md): optional 3D world and Pixifact UI on one WebGL2 canvas, with the existing three-platform build flow.
 - [Internal Docs](./internal-docs/index.md): repository maintenance, testing, release, plans, and historical specs.
 
 ## npm Quick Start
@@ -26,6 +27,7 @@ The current Pixifact npm packages are:
 - `pixifact`: runtime extensions, project config, and compiler APIs.
 - `@pixifact/platform-wechat`: optional WeChat Mini Game PixiJS adapter.
 - `@pixifact/platform-douyin`: optional Douyin Mini Game PixiJS adapter.
+- `@pixifact/three`: optional Three.js world and Pixifact UI composition plugin.
 - `pixifact-cli`: Bun-first Scene automation CLI.
 - `create-pixifact`: Bun-first project scaffold.
 
@@ -48,6 +50,7 @@ bun add -d pixifact-cli vite
 Common installed CLI commands:
 
 ```bash
+pixifact scene create src/scenes/Hud.scene
 pixifact scene validate --all
 pixifact compile-scenes
 pixifact editor
@@ -75,6 +78,8 @@ The standard Vite mode env file selects the platform through `VITE_PLATFORM`; Mi
 
 `pixifact-cli` and `create-pixifact` are Bun-first tools in this release, so Bun must be installed locally.
 
+The source tree and scaffolds pin TypeScript `7.1.0-beta`. Editor type checking uses Vue content mapper `4.0.0-alpha.3` directly, with Vue runtime staying on 3.5. Both tools are prereleases; see the [testing guide](./internal-docs/testing/TESTING.md) for the development environment and checks.
+
 ## Core Model
 
 Pixifact uses a Godot-style unified `Scene` asset model. It does not use a Unity-style split between Scene resources and Prefab resources.
@@ -82,12 +87,14 @@ Pixifact uses a Godot-style unified `Scene` asset model. It does not use a Unity
 The current primary agent authoring path is compiler `.scene`:
 
 ```txt
-Codex / Claude Code -> inspect .scene -> edit .scene -> scene validate -> compile-scenes -> repair until valid
+Codex / Claude Code -> inspect .scene -> edit .scene -> scene validate -> optional scene screenshot -> compile-scenes
 ```
 
 Editor is an enhancer: it provides the currently opened Scene, selected node, preview, and asset context. Without Editor, agents can still develop fully through file editing and the CLI.
 
-Pixifact's default loop ends at `scene validate`, `compile-scenes`, and optional read-only Editor context. Git diff, commits, reverts, PRs, CI, and task orchestration belong to external tools, not Pixifact built-ins.
+`pixifact scene screenshot --scene src/scenes/Menu.scene --output /tmp/menu.png` captures any validated Scene at design size without opening Editor. It uses the static Authoring Preview, requires locally installed Google Chrome, and does not execute project game scripts.
+
+Pixifact's default loop uses `scene validate`, optional `scene screenshot`, `compile-scenes`, and optional read-only Editor context. Git diff, commits, reverts, PRs, CI, and task orchestration belong to external tools, not Pixifact built-ins.
 
 ## Repository Layout
 
@@ -114,7 +121,7 @@ Run the Editor from the target project root:
 pixifact editor
 ```
 
-When maintaining this repository, run `bun run editor`; it builds the Vue frontend, starts a local Bun service bound to `127.0.0.1`, and opens the system browser. The hierarchy can add, duplicate, delete, reorder, and reparent nodes by dragging the node row. Every completed operation is saved automatically and available to Undo / Redo. Structural changes replace only the Scene preview root while the Pixi Application and Canvas remain alive. Inspector input updates runtime nodes immediately, then blur or Enter writes the versioned `.scene` file.
+When maintaining this repository, run `bun run editor`; it builds the Vue frontend, starts a local Bun service bound to `127.0.0.1`, and opens the system browser. The hierarchy can add, duplicate, delete, reorder, and reparent nodes by dragging the node row, with Undo / Redo support. Structural changes replace only the Scene preview root while the Pixi Application and Canvas remain alive. Inspector input updates runtime nodes immediately; blur or Enter commits the edit in memory. Save the versioned `.scene` file with the top bar Save button or Ctrl/Cmd+S. Automatic saving is off by default and can be enabled from Settings at the bottom of the left sidebar. The setting is stored in the current project's Editor UI state. Unsaved changes block Scene navigation and refresh, and closing the page prompts before discarding them.
 
 ## CLI
 
@@ -124,6 +131,7 @@ Common commands:
 
 ```bash
 pixifact summary
+pixifact scene create src/scenes/Button.scene
 pixifact scene inspect --scene src/scenes/Button.scene
 pixifact scene validate --scene src/scenes/Button.scene
 pixifact scene validate --all
@@ -147,12 +155,13 @@ A Vite Web game can opt into the development Runtime so an external agent can re
 ```bash
 pixifact runtime list
 pixifact runtime tree --output .pixifact/runtime/tree.json
+pixifact runtime screenshot
 pixifact runtime state
 pixifact runtime logs --after 42
 pixifact runtime input click --x 640 --y 360
 ```
 
-Add `pixifactRuntimePlugin` to the Vite config and call `registerPixiRuntime(app, { getState? })` once after development startup. Runtime traverses `app.stage` directly, maintains no Scene Instance tree, exposes no eval or state mutation, and never registers Editor Authoring Preview. See [Agent Runtime](./docs/en/runtime-agent.md) for setup and boundaries.
+Add `pixifactRuntimePlugin` to the Vite config and call `registerPixiRuntime(app, { getState? })` once after development startup. Runtime traverses `app.stage` directly, maintains no Scene Instance tree, exposes no eval or state mutation, and never registers Editor Authoring Preview. `runtime screenshot` saves the current Pixi Canvas to `.pixifact/runtime/frame.png` under the project root by default; use `--output <png-path>` to override it. The screenshot excludes browser UI and HTML/CSS. See [Agent Runtime](./docs/en/runtime-agent.md) for setup and boundaries.
 
 ## Project Asset Boundary
 
@@ -180,6 +189,8 @@ import { parsePixifactProjectConfig } from 'pixifact';
 The root `pixifact` entry exports project config helpers, runtime extensions, and common CLI error hints. Scene decorators, events, slots, and async preparation come from `pixifact/scene`; compiler APIs come from `pixifact/compiler`. Vite config uses `pixifact()`, while game code gets the current Application and Pixi manifest from `pixifact:platform` and `pixifact:assets`.
 
 ## Verification
+
+Repository development uses Bun 1.4.4 and Node.js 24, matching release CI. Configure Vite builds through `build.rolldownOptions`.
 
 Run the smallest relevant check first.
 
@@ -214,7 +225,7 @@ Install from the source checkout:
 bun run skills:install
 ```
 
-Installing skills from npm will be provided later by a separate `pixifact-skills` package. The current public npm packages only include the runtime package, CLI, and project scaffold.
+`bun create pixifact my-game` initializes a Git repository and installs the Pixifact skill with all offline references into the new project's `.agents/skills/pixifact/`. The skill ships with the scaffold package, so no separate download is needed.
 
 ## License
 

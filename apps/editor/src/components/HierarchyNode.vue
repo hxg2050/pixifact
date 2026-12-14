@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronRight, Component, Image, Layers3, Type } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
-import type { SceneTreeDropTarget, SceneTreeEntry } from '../document/sceneTree';
+import { sceneTreeDropTarget, type SceneTreeDropTarget, type SceneTreeEntry } from '../document/sceneTree';
 
 const props = defineProps<{
     entry: SceneTreeEntry;
@@ -9,14 +9,15 @@ const props = defineProps<{
     assetDragging?: boolean;
     dropTarget?: SceneTreeDropTarget;
     dragging?: boolean;
-    selected?: string;
+    searching?: boolean;
+    selections: string[];
 }>();
 const emit = defineEmits<{
     dragOver: [target: SceneTreeDropTarget];
-    dragStart: [locator: string];
+    dragStart: [locator: string, event: PointerEvent];
     assetDrop: [target: SceneTreeDropTarget];
     openScene: [reference: string];
-    select: [locator: string];
+    select: [locator: string, event: MouseEvent];
 }>();
 const expanded = ref(true);
 const hasChildren = computed(() => props.entry.children.length > 0);
@@ -39,26 +40,12 @@ function calculateDropTarget(event: Pick<PointerEvent, 'clientY' | 'currentTarge
     const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const height = bounds.height || 27;
     const ratio = (event.clientY - bounds.top) / height;
-    if (props.entry.acceptsChildren && ratio >= 0.25 && ratio <= 0.75) {
-        return {
-            index: props.entry.children.length,
-            locator: props.entry.locator,
-            mode: 'inside',
-            parent: props.entry.locator,
-        };
-    }
-    const after = ratio > 0.5;
-    return {
-        index: props.entry.index + (after ? 1 : 0),
-        locator: props.entry.locator,
-        mode: after ? 'after' : 'before',
-        parent: props.entry.parentLocator,
-    };
+    return sceneTreeDropTarget(props.entry, ratio);
 }
 
 function handlePointerDown(event: PointerEvent) {
-    if (event.button !== 0 || props.assetDragging) return;
-    emit('dragStart', props.entry.locator);
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || props.assetDragging || props.searching) return;
+    emit('dragStart', props.entry.locator, event);
 }
 
 function handlePointerMove(event: PointerEvent) {
@@ -77,7 +64,7 @@ function handleAssetDrop(event: PointerEvent) {
     <button
       class="tree-row"
       :class="{
-        selected: selected === entry.locator,
+        selected: selections.includes(entry.locator),
         'drop-before': props.dropTarget?.locator === entry.locator && props.dropTarget.mode === 'before',
         'drop-inside': props.dropTarget?.locator === entry.locator && props.dropTarget.mode === 'inside',
         'drop-after': props.dropTarget?.locator === entry.locator && props.dropTarget.mode === 'after',
@@ -85,7 +72,7 @@ function handleAssetDrop(event: PointerEvent) {
       :data-locator="entry.locator"
       :style="{ paddingLeft: `${8 + level * 16}px` }"
       type="button"
-      @click="emit('select', entry.locator)"
+      @click="emit('select', entry.locator, $event)"
       @dblclick="entry.node.kind === 'sceneInstance' && emit('openScene', entry.node.scene)"
       @pointerdown="handlePointerDown"
       @pointermove.stop="handlePointerMove"
@@ -97,14 +84,14 @@ function handleAssetDrop(event: PointerEvent) {
         @click.stop="hasChildren && (expanded = !expanded)"
         @pointerdown.stop
       >
-        <ChevronDown v-if="hasChildren && expanded" :size="13" />
+        <ChevronDown v-if="hasChildren && (expanded || searching)" :size="13" />
         <ChevronRight v-else-if="hasChildren" :size="13" />
       </span>
       <component :is="icon" :size="14" class="tree-icon" />
       <span class="tree-label">{{ label }}</span>
       <small>{{ entry.node.kind === 'sceneInstance' ? 'Scene' : entry.node.kind === 'pixi' ? entry.node.type : 'Slot' }}</small>
     </button>
-    <ul v-if="hasChildren && expanded" class="tree-list">
+    <ul v-if="hasChildren && (expanded || searching)" class="tree-list">
       <HierarchyNode
         v-for="child in entry.children"
         :key="child.locator"
@@ -113,12 +100,13 @@ function handleAssetDrop(event: PointerEvent) {
         :asset-dragging="props.assetDragging"
         :drop-target="props.dropTarget"
         :dragging="props.dragging"
-        :selected="selected"
+        :searching="props.searching"
+        :selections="selections"
         @drag-over="emit('dragOver', $event)"
-        @drag-start="emit('dragStart', $event)"
+        @drag-start="(locator, event) => emit('dragStart', locator, event)"
         @asset-drop="emit('assetDrop', $event)"
         @open-scene="emit('openScene', $event)"
-        @select="emit('select', $event)"
+        @select="(locator, event) => emit('select', locator, event)"
       />
     </ul>
   </li>

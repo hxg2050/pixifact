@@ -2,6 +2,7 @@ import {
     BitmapText,
     Container,
     Graphics,
+    RenderTexture,
     Sprite,
     Text,
     type Application,
@@ -16,17 +17,22 @@ import {
     type RuntimeLogLevel,
     type RuntimePageDescriptor,
     type RuntimeRequest,
+    type RuntimeScreenshotResult,
 } from './protocol';
 
 const maxRetainedLogs = 500;
+const sceneSourceKey = Symbol.for('pixifact.scene.source');
+const sceneInstanceSourceKey = Symbol.for('pixifact.scene.instanceSource');
 const runtimeRequestEvent = 'pixifact:runtime:request';
 const runtimeResponseEvent = 'pixifact:runtime:response';
 const runtimeAnnounceEvent = 'pixifact:runtime:announce';
 
-type RuntimeApplication = Pick<Application, 'canvas' | 'screen' | 'stage'>;
+type RuntimeApplication = Pick<Application, 'canvas' | 'renderer' | 'screen' | 'stage'>;
 
 export interface RegisterPixiRuntimeOptions {
     getState?: () => RuntimeJsonValue;
+    /** 为共享 Canvas 的渲染插件提供完整合成截图。 */
+    captureScreenshot?: () => Pick<RuntimeScreenshotResult, 'width' | 'height' | 'dataUrl'> | Promise<Pick<RuntimeScreenshotResult, 'width' | 'height' | 'dataUrl'>>;
 }
 
 export interface PixifactRuntimeHotContext {
@@ -68,6 +74,15 @@ function boundsSnapshot(bounds: Bounds): BoundsSnapshot {
     };
 }
 
+function sourceSnapshot(node: Container) {
+    const source = Reflect.get(node, sceneSourceKey) as { scenePath: string; locator: string | null } | undefined;
+    const instanceSource = Reflect.get(node, sceneInstanceSourceKey) as { scenePath: string; locator: string } | undefined;
+    return {
+        ...(source ? { source } : {}),
+        ...(instanceSource ? { instanceSource } : {}),
+    };
+}
+
 function basicNodeSnapshot(node: Container, childIndex: number | null): RuntimeJsonValue {
     return {
         uid: node.uid,
@@ -82,6 +97,7 @@ function basicNodeSnapshot(node: Container, childIndex: number | null): RuntimeJ
         renderable: node.renderable,
         zIndex: node.zIndex,
         eventMode: node.eventMode ?? null,
+        ...sourceSnapshot(node),
         children: node.children.map((child, index) => basicNodeSnapshot(child, index)),
     };
 }
@@ -165,6 +181,7 @@ function detailedNodeSnapshot(node: Container) {
         blendMode: String(node.blendMode),
         eventMode: node.eventMode ?? null,
         cursor: node.cursor === undefined ? null : String(node.cursor),
+        ...sourceSnapshot(node),
         ...(specific ? { specific } : {}),
     };
 }
@@ -354,6 +371,7 @@ export function createPixifactRuntimeClient(options: RuntimeClientOptions) {
     const logs = createRuntimeLogCapture(options.console, options.window, now);
     let app: RuntimeApplication | undefined;
     let getState: (() => RuntimeJsonValue) | undefined;
+    let captureComposite: RegisterPixiRuntimeOptions['captureScreenshot'];
 
     function descriptor(): RuntimePageDescriptor {
         return {
@@ -371,6 +389,30 @@ export function createPixifactRuntimeClient(options: RuntimeClientOptions) {
     function requireApplication() {
         if (!app) throw new Error('PixiJS Application has not been registered in this runtime.');
         return app;
+    }
+
+    async function captureScreenshot(currentApp: RuntimeApplication): Promise<RuntimeScreenshotResult> {
+        if (captureComposite) return { ...await captureComposite(), runtimeId: options.runtimeId };
+        const width = Math.max(1, Math.floor(currentApp.screen.width));
+        const height = Math.max(1, Math.floor(currentApp.screen.height));
+        const target = RenderTexture.create({ width, height, resolution: 1 });
+        try {
+            currentApp.stage.updateLocalTransform();
+            currentApp.renderer.render({
+                container: currentApp.stage,
+                transform: currentApp.stage.localTransform,
+                target,
+                clearColor: currentApp.renderer.background.colorRgba,
+            });
+            return {
+                runtimeId: options.runtimeId,
+                width,
+                height,
+                dataUrl: await currentApp.renderer.extract.base64(target),
+            };
+        } finally {
+            target.destroy(true);
+        }
     }
 
     async function handleRequest(request: RuntimeRequest): Promise<RuntimeJsonValue> {
@@ -413,6 +455,9 @@ export function createPixifactRuntimeClient(options: RuntimeClientOptions) {
                     state: null,
                 };
         }
+        if (request.type === 'screenshot') {
+            return captureScreenshot(currentApp);
+        }
         if (request.type === 'input') {
             dispatchRuntimeInput(options.window, currentApp, request);
             return {
@@ -447,6 +492,7 @@ export function createPixifactRuntimeClient(options: RuntimeClientOptions) {
             if (app) throw new Error('This page already has a registered PixiJS Application.');
             app = application;
             getState = registerOptions.getState;
+            captureComposite = registerOptions.captureScreenshot;
             announce();
         },
         handleRequest,

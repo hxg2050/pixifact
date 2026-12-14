@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 import { spawn, spawnSync } from 'node:child_process';
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const webSampleRoot = 'sample-projects/adventure-ui-demo';
 const multiPlatformSampleRoot = 'sample-projects/wechat-minigame-demo';
 
 function commandEnv(env = process.env) {
@@ -90,6 +90,7 @@ async function configurePackedProject(projectRoot, artifacts, platformNames = []
     packageJson.overrides = {
         pixifact: `file:${artifacts.pixifact}`,
     };
+    packageJson.scripts.build = 'pixifact build --mode web --project-root .';
     await writeFile(packageJsonPath, `${JSON.stringify(packageJson, null, 2)}\n`);
     await writeFile(path.join(projectRoot, 'vite.config.ts'), [
         "import { defineConfig } from 'vite';",
@@ -107,6 +108,64 @@ async function verifyMiniGameBuild(projectRoot, mode, excludedMarker) {
     if (bundle.includes(excludedMarker)) {
         throw new Error(`${mode} bundle contains non-target marker ${excludedMarker}.`);
     }
+}
+
+async function verifyScaffold(temporaryRoot, tarball, artifacts) {
+    const installRoot = path.join(temporaryRoot, 'scaffold');
+    await mkdir(installRoot);
+    await writeFile(path.join(installRoot, 'package.json'), JSON.stringify({
+        private: true,
+        dependencies: { 'create-pixifact': `file:${tarball}` },
+    }));
+    run('bun', ['install'], { cwd: installRoot });
+    run('bun', ['run', 'create-pixifact', 'my-game'], { cwd: installRoot });
+
+    const projectRoot = path.join(installRoot, 'my-game');
+    assert.equal(run('git', ['rev-parse', '--show-toplevel'], { cwd: projectRoot, silent: true }).trim(), await realpath(projectRoot));
+    await access(path.join(projectRoot, '.gitignore'));
+    const sourceRoot = path.join(repoRoot, 'skills/pixifact');
+    const installedRoot = path.join(projectRoot, '.agents/skills/pixifact');
+    const entries = await readdir(sourceRoot, { recursive: true });
+    assert.deepEqual((await readdir(installedRoot, { recursive: true })).sort(), entries.sort());
+    for (const entry of entries) {
+        if (!(await stat(path.join(sourceRoot, entry))).isFile()) continue;
+        assert.equal(await readFile(path.join(installedRoot, entry), 'utf8'), await readFile(path.join(sourceRoot, entry), 'utf8'));
+    }
+    run('bun', ['run', 'create-pixifact', 'game-starter', '--template', 'game'], { cwd: installRoot });
+    const gameRoot = path.join(installRoot, 'game-starter');
+    for (const file of [
+        'src/core/GameSession.ts', 'src/ui/Button.scene',
+        'src/ui/nine/ButtonBackground.scene', 'src/ui/nine/ButtonBackground.ts',
+        'src/ui/nine/PanelBackground.scene', 'src/ui/nine/PanelBackground.ts',
+        'assets/ui/button.png', 'assets/ui/panel.png',
+    ]) {
+        await access(path.join(gameRoot, file));
+    }
+    assert.equal(await exists(path.join(gameRoot, 'ui-kits')), false);
+    const gamePackage = JSON.parse(await readFile(path.join(gameRoot, 'package.json'), 'utf8'));
+    assert.equal(Object.hasOwn(gamePackage.scripts, 'ui:apply'), false);
+    for (const name of ['button', 'panel']) {
+        const png = await readFile(path.join(gameRoot, 'assets/ui', `${name}.png`));
+        assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    }
+    for (const target of [projectRoot, gameRoot]) {
+        const manifestPath = path.join(target, 'package.json');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+        for (const [name, tarball] of Object.entries({
+            pixifact: artifacts.pixifact,
+            '@pixifact/platform-wechat': artifacts.wechat,
+            '@pixifact/platform-douyin': artifacts.douyin,
+        })) {
+            if (Object.hasOwn(manifest.dependencies, name)) manifest.dependencies[name] = `file:${tarball}`;
+        }
+        manifest.devDependencies['pixifact-cli'] = `file:${artifacts.cli}`;
+        manifest.overrides = { pixifact: `file:${artifacts.pixifact}` };
+        await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+        run('bun', ['install'], { cwd: target });
+        run('bun', ['run', 'tsc', '--noEmit'], { cwd: target });
+        run('bun', ['run', 'build'], { cwd: target });
+    }
+    console.log('Packed scaffold minimal/game templates, Git, project skill and basic UI PNG smoke passed.');
 }
 
 async function createBrowserCommandStub(directory) {
@@ -202,6 +261,8 @@ try {
     const cliTarball = packPackage('packages/pixifact-cli', artifactsRoot);
     const wechatTarball = packPackage('packages/platform-wechat', artifactsRoot);
     const douyinTarball = packPackage('packages/platform-douyin', artifactsRoot);
+    const scaffoldTarball = packPackage('packages/create-pixifact', artifactsRoot);
+    const threeTarball = packPackage('packages/three', artifactsRoot);
     const artifacts = {
         pixifact: pixifactTarball,
         cli: cliTarball,
@@ -209,7 +270,9 @@ try {
         douyin: douyinTarball,
     };
 
-    await copyProject(webSampleRoot, projectRoot);
+    await verifyScaffold(temporaryRoot, scaffoldTarball, artifacts);
+
+    await copyProject(multiPlatformSampleRoot, projectRoot);
     await configurePackedProject(projectRoot, artifacts);
 
     run('bun', ['install'], { cwd: projectRoot });
@@ -217,11 +280,16 @@ try {
         || await exists(path.join(projectRoot, 'node_modules', '@pixifact', 'platform-douyin'))) {
         throw new Error('Web-only install unexpectedly contains a Mini Game platform package.');
     }
+    if (await exists(path.join(projectRoot, 'node_modules', 'three'))
+        || await exists(path.join(projectRoot, 'node_modules', '@pixifact', 'three'))) {
+        throw new Error('2D-only install unexpectedly contains Three.js.');
+    }
     run('bun', ['run', 'pixifact', '--help'], { cwd: projectRoot, silent: true });
     run('bun', ['run', 'pixifact', 'summary'], { cwd: projectRoot, silent: true });
-    run('bun', ['run', 'pixifact', 'scene', 'inspect', '--scene', 'src/scenes/BottomMenu.scene'], { cwd: projectRoot, silent: true });
+    run('bun', ['run', 'pixifact', 'scene', 'inspect', '--scene', 'src/scenes/Main.scene'], { cwd: projectRoot, silent: true });
     run('bun', ['run', 'pixifact', 'scene', 'validate', '--all'], { cwd: projectRoot, silent: true });
     run('bun', ['run', 'pixifact', 'compile-scenes'], { cwd: projectRoot, silent: true });
+    run('bun', ['run', 'tsc', '--noEmit'], { cwd: projectRoot });
     run('bun', ['run', 'build'], { cwd: projectRoot });
     await verifyEditor(projectRoot, browserStubRoot);
 
@@ -237,6 +305,26 @@ try {
         if (platformNames.includes('douyin')) {
             await verifyMiniGameBuild(isolatedRoot, 'douyin', 'WeChatMiniGame');
         }
+    }
+
+    const threeRoot = path.join(temporaryRoot, 'three-demo');
+    await copyProject('sample-projects/three-demo', threeRoot);
+    const threeManifestPath = path.join(threeRoot, 'package.json');
+    const threeManifest = JSON.parse(await readFile(threeManifestPath, 'utf8'));
+    Object.assign(threeManifest.dependencies, {
+        pixifact: `file:${pixifactTarball}`,
+        '@pixifact/platform-wechat': `file:${wechatTarball}`,
+        '@pixifact/platform-douyin': `file:${douyinTarball}`,
+        '@pixifact/three': `file:${threeTarball}`,
+    });
+    threeManifest.devDependencies['pixifact-cli'] = `file:${cliTarball}`;
+    threeManifest.overrides = { pixifact: `file:${pixifactTarball}` };
+    await writeFile(threeManifestPath, `${JSON.stringify(threeManifest, null, 2)}\n`);
+    run('bun', ['install'], { cwd: threeRoot });
+    run('bun', ['run', 'tsc', '--noEmit'], { cwd: threeRoot });
+    run('bun', ['run', 'pixifact', 'scene', 'validate', '--all'], { cwd: threeRoot, silent: true });
+    for (const mode of ['web', 'wechat', 'douyin']) {
+        run('bun', ['run', 'pixifact', 'build', '--mode', mode], { cwd: threeRoot });
     }
 
     console.log('Release install smoke passed.');

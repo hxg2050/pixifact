@@ -1,10 +1,11 @@
-import { access, readFile, readdir, stat } from 'node:fs/promises';
+import { access, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
     build,
     createServer,
     resolveConfig,
-    type Rollup,
+    type ResolvedServerUrls,
+    type Rolldown,
 } from 'vite';
 import {
     parsePixifactProjectConfig,
@@ -42,6 +43,7 @@ export interface PixifactDevSession {
     close(): Promise<void>;
     initialReport: PixifactBuildReport;
     platform: PixifactPlatform;
+    urls?: ResolvedServerUrls | null;
 }
 
 export class PixifactTargetError extends Error {
@@ -55,7 +57,7 @@ export class PixifactTargetError extends Error {
 }
 
 export async function validatePixifactTarget(projectRootInput: string, mode: string) {
-    const projectRoot = path.resolve(projectRootInput);
+    const projectRoot = await realpath(path.resolve(projectRootInput));
     const { platform } = loadPixifactEnv(projectRoot, mode);
     const config = parsePixifactProjectConfig(JSON.parse(await readFile(
         path.join(projectRoot, pixifactProjectConfigFileName),
@@ -69,6 +71,7 @@ export async function validatePixifactTarget(projectRootInput: string, mode: str
         'pixifact-platform',
         'pixifact-assets',
         'pixifact-resources',
+        'pixifact-code-packages',
         'pixifact-minigame',
     ]) {
         if (!pluginNames.has(name)) {
@@ -123,12 +126,17 @@ export async function devPixifactTarget(
             root: validation.projectRoot,
             mode,
             logLevel: 'silent',
+            plugins: [{
+                name: 'pixifact-dev-host',
+                config: (config) => ({ server: { host: config.server?.host ?? true } }),
+            }],
         });
         await server.listen();
         return {
             close: () => server.close(),
             initialReport: emptyReport('web', validation.resolved.build.outDir),
             platform: 'web',
+            urls: server.resolvedUrls,
         };
     }
     let resolveInitial: (report: PixifactBuildReport) => void;
@@ -147,7 +155,7 @@ export async function devPixifactTarget(
         plugins: [pixifactBuildReporter(validation.platform, (report) => {
             completedReport = report;
         })],
-    }) as Rollup.RollupWatcher;
+    }) as Rolldown.RolldownWatcher;
     watcher.on('event', (event) => {
         if (event.code === 'END' && completedReport) {
             const report = completedReport;
@@ -225,7 +233,7 @@ async function collectDiagnostics(
             if (gameJson[property] !== undefined) {
                 diagnostics.push({
                     asset: `platforms/${platform}/game.json`,
-                    message: `${property} 由 Pixifact 根据 resourcePacks 生成，不能在源模板中重复声明。`,
+                    message: `${property} 由 Pixifact 根据资源包和代码分包生成，不能在源模板中重复声明。`,
                 });
             }
         }

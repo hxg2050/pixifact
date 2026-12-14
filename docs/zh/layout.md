@@ -20,7 +20,7 @@ Pixifact 的布局分两层：
 ```json
 {
   "version": 1,
-  "name": "adventure-ui-demo",
+  "name": "my-game",
   "resolution": {
     "width": 750,
     "height": 1334
@@ -183,6 +183,10 @@ bottom = 432
 
 Scene View：
 
+- 画布左上角可切换“拖动画布”“移动节点”“调整大小”；默认“调整大小”。
+- “拖动画布”用左键平移视图，不编辑节点；任何工具下都可按空格键、中键或右键按住拖动画布。右键拖动也适用于系统映射为右键的触控板双指按压；滚轮仍用于缩放。
+- “移动节点”可选择并拖动已选中节点，不显示 resize 手柄。选中节点的变换原点会显示红色 X 箭头、绿色 Y 箭头和交点方块；拖动箭头只沿对应轴移动，拖动方块可自由移动。手柄大小不随画布缩放变化。
+- “调整大小”保留拖动已选中节点和八个手柄调整尺寸。
 - 选择节点不会重新计算或破坏 layout。
 - 拖动 layout 节点时，会更新对应的 layout 属性。
 - resize layout 节点时，会按当前横向 / 纵向模式更新尺寸或边距。
@@ -229,6 +233,36 @@ Inspector：
 - 声明在 compiled Scene 中的实例会在 parts / slots 准备完成后、`onMounted()` 前自动激活 wheel、pointer、弹性和惯性行为。
 - Editor Authoring Preview 不激活这些行为；它显示同一份静态视觉状态，但交互事件不会修改预览。
 - 直接 `new ScrollContainer()` 并加入普通 Pixi 容器不会自动获得输入行为；需要交互滚动时应把节点声明在 `.scene` 中。
+
+### 排列容器中的单独偏移
+
+`HBoxContainer`、`VBoxContainer`、`GridContainer` 会接管直接子节点的两个坐标：横排的 `x` 按顺序分布、`y` 由 `alignY` 对齐；竖排的 `y` 按顺序分布、`x` 由 `alignX` 对齐；网格按单元格位置和对齐计算 `x/y`。横排子节点的 `y`、竖排子节点的 `x` 也不能作为自由偏移使用，重新布局时会被覆盖。直接子节点的 frame layout 约束也不能用来覆盖排列结果。
+
+整组对齐用父容器的 `alignY` / `alignX`，间距和分布用 `gap` / `justify`。只需微调一个元素时，用明确宽高的 `Group` 作为排列占位，再调整内部节点。
+
+横排中把第一个元素单独下移 `8`：
+
+```xml
+<HBoxContainer id="buttonRow" width="280" height="80" gap="16" alignY="center">
+  <Group id="firstSlot" width="120" height="64">
+    <Label id="firstLabel" y="8" width="120" height="48" text="下移 8" fontSize="24" />
+  </Group>
+  <Label id="secondLabel" width="120" height="64" text="保持对齐" fontSize="24" />
+</HBoxContainer>
+```
+
+竖排中把第一个元素单独右移 `8`：
+
+```xml
+<VBoxContainer id="buttonColumn" width="180" height="160" gap="16" alignX="center">
+  <Group id="firstSlot" width="120" height="64">
+    <Label id="firstLabel" x="8" width="104" height="64" text="右移 8" fontSize="24" />
+  </Group>
+  <Label id="secondLabel" width="120" height="64" text="保持对齐" fontSize="24" />
+</VBoxContainer>
+```
+
+排列按外层 `Group.width` / `height` 计算，不会因为内部节点偏移自动扩大占位。需要为内容留出空间时，显式调整占位尺寸；同时检查是否与邻项重叠或被滚动区域裁剪。内部节点若也设置了同轴 frame layout 约束，其 `x/y` 仍会被该约束覆盖。
 
 ## 绘制和图片节点
 

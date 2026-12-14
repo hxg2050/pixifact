@@ -40,6 +40,8 @@ if (import.meta.env.DEV) {
 
 `getState` is optional. Call only `registerPixiRuntime(app)` when no business state should be exposed.
 
+Rendering plugins that share the canvas may supply `captureScreenshot`, returning `{ width, height, dataUrl }` synchronously or asynchronously. The [Three.js plugin](./three.md) uses `captureScreenshot: layer.captureScreenshot` to capture the complete 3D + UI frame. Without this callback, screenshots use the Pixi stage path below.
+
 `getState` runs only for a `runtime state` request and must synchronously return JSON data. It can read closure or class-private state available through its normal JavaScript scope. Pixifact does not traverse the JavaScript heap or infer business meanings such as HP, inventory, or current level.
 
 ## CLI
@@ -49,6 +51,7 @@ Run from the game project root:
 ```bash
 pixifact runtime list
 pixifact runtime tree --output .pixifact/runtime/tree.json
+pixifact runtime screenshot
 pixifact runtime node <pixi-uid>
 pixifact runtime state
 pixifact runtime logs
@@ -70,13 +73,26 @@ pixifact runtime tree --output .pixifact/runtime/tree.json
 
 The CLI creates the output directory and stores `schemaVersion`, `capturedAt`, `runtimeId`, and `root`. This is a one-time runtime observation file, not a `.scene` data source; generate a new snapshot after a page reload.
 
+## Screenshots
+
+```bash
+pixifact runtime screenshot
+pixifact runtime screenshot --output /tmp/game.png --runtime <runtime-id>
+```
+
+When `--output` is omitted, the CLI writes the PNG to `.pixifact/runtime/frame.png` under the project root; pass `--output <png-path>` to override it. The screenshot captures the registered PixiJS `Application`'s `app.stage`, including its viewport translation and scale. It uses the current `app.screen` logical dimensions, `resolution: 1`, and the renderer's current background color. The CLI creates the output directory and, on success, reports the `runtimeId`, dimensions, byte count, and absolute path; failures do not create the target file.
+
+It contains PixiJS Canvas rendering only. Browser UI, HTML/CSS, and DOM overlays are excluded. This is a one-time observation of the current state, with no screenshot history or wait conditions; effects that depend on framebuffer contents from previous frames are not guaranteed to be pixel-identical.
+
 ## PixiJS Tree
 
 `runtime tree` traverses the current `app.stage` for every request and preserves the PixiJS `children` order. It returns PixiJS `uid`, constructor type, `label`, child index, position, scale, rotation, display fields, interaction fields, and children.
 
-A Scene is only a normal `Container` subtree here. Runtime does not return `.scene` paths, Compiler locators, Props, or Bindings and does not maintain a second Scene Instance tree.
+A Scene remains a normal `Container` subtree; Runtime does not maintain a second Scene Instance tree. Nodes generated from `.scene` carry `source: { scenePath, locator }`. The path is project-relative, the locator matches `scene inspect`, and a Scene root uses `null` as its locator. A child Scene instance root also carries `instanceSource`, which points to its placement in the parent `.scene`. Script-created Pixi nodes have no source fields. Runtime does not return Props or Bindings.
 
-`runtime node <uid>` returns detailed transform, size, local/global bounds, global alpha, tint, blend mode, interaction fields, and limited Sprite, Text, and BitmapText details. Graphics returns bounds only; drawing instructions are never serialized.
+To edit a node found at runtime, inspect its source with `pixifact scene inspect --scene <source.scenePath>` and locate it by `source.locator`. To change where a child Scene instance sits in its parent, use the path and locator from `instanceSource`.
+
+`runtime node <uid>` returns detailed transform, size, local/global bounds, global alpha, tint, blend mode, interaction fields, available source fields, and limited Sprite, Text, and BitmapText details. Graphics returns bounds only; drawing instructions are never serialized.
 
 ## State And Logs
 
@@ -104,12 +120,15 @@ Pointer commands use Pixi renderer screen coordinates. An agent can read a node'
 
 Input commands only dispatch standard pointer and keyboard events. They do not invoke PixiJS node methods, bypass hit testing, or mutate node and business state directly. Success means only that input was dispatched; the agent must query tree, state, and logs again to determine whether animation or asynchronous work has completed.
 
+For a minimal verification loop, read `runtime state` and the `latestSeq` from `runtime logs` before an action, and save a screenshot for visual tasks. Use `runtime node <uid>` and its `globalBounds` to choose input coordinates. After the input, read state, `runtime logs --after <latestSeq>`, and a new screenshot. State confirms business behavior, screenshots confirm the visible result, and incremental logs help diagnose errors. `dispatched: true` alone does not establish success. If `state.available: false`, the game must explicitly expose the relevant business state through `getState`.
+
 Programmatically dispatched browser events have `isTrusted === false`, so they cannot replace user gestures required for fullscreen or audio unlock.
 
 ## Boundaries
 
-- Vite Web development and loopback servers only.
+- Vite Web development pages can run on the local computer or LAN devices. `pixifact dev` listens on all network interfaces by default and reports local and network game URLs. Plain HTTP LAN pages also support Runtime registration and HMR.
+- Run the agent CLI on the development server computer. It connects to Runtime through a loopback address and the project token; the Vite Runtime server supports loopback or wildcard bindings.
 - Transport reuses the Vite HMR WebSocket and a token-protected project descriptor in the system temporary directory. There is no fixed port or additional Runtime Host.
 - Editor Authoring Preview is not registered and still executes no project gameplay logic.
-- No eval, node mutation, business state mutation, direct node click, Scenario, assertions, state subscriptions, history, screenshots, or persistent logs.
+- No eval, node mutation, business state mutation, direct node click, Scenario, assertions, state subscriptions, history, or persistent logs.
 - The first version does not support WeChat Mini Games, production builds, gamepads, multi-touch, or network capture.

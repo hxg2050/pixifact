@@ -8,6 +8,8 @@ Pixifact 只专注提供 AI 可操作的 Scene 能力。Agent 编排、Git 分�
 
 [English](./README.en.md)
 
+可玩的 Web 竖屏示例见 [追星九宫格](./sample-projects/star-game-demo/README.md)；固定 Agent 开发任务见 [评测协议](./internal-docs/testing/AGENT_GAME_EVAL.md)。
+
 ## 从哪里开始读
 
 - [文档入口](./docs/zh/index.md)：按工作场景查找当前中文文档。
@@ -25,6 +27,7 @@ Pixifact 当前发布包：
 - `pixifact`：runtime 扩展、项目配置和 compiler API。
 - `@pixifact/platform-wechat`：按需安装的微信小游戏 PixiJS adapter。
 - `@pixifact/platform-douyin`：按需安装的抖音小游戏 PixiJS adapter。
+- `@pixifact/three`：按需安装的 Three.js 3D 世界与 Pixifact UI 合成插件。
 - `pixifact-cli`：Bun-first Scene 自动化 CLI。
 - `create-pixifact`：Bun-first 项目脚手架。
 
@@ -37,6 +40,8 @@ bun install
 bun run build
 ```
 
+需要基础游戏代码和 UI 库时，使用 `bun create pixifact my-game --template game`。模板默认展示可交互的 UI 组件，附带游戏、暂停、结算、最高分保存，以及一套基础 UI；用户直接替换同名 PNG 即可更换按钮、面板和弹窗背景。详见 [基础游戏模板](./packages/create-pixifact/templates/game/README.md)。
+
 在已有 Bun 项目中使用 runtime 和 compiler：
 
 ```bash
@@ -47,6 +52,7 @@ bun add -d pixifact-cli vite
 常用 CLI：
 
 ```bash
+pixifact scene create src/scenes/Hud.scene
 pixifact scene validate --all
 pixifact compile-scenes
 pixifact editor
@@ -70,9 +76,13 @@ pixifact build --mode douyin
 pixifact dev --mode douyin
 ```
 
-平台由标准 Vite mode env 文件中的 `VITE_PLATFORM` 选择，小游戏 AppID 来自 `VITE_APP_ID`。Web、微信和抖音共享 `src/main.ts`；资源统一通过 PixiJS `Assets` 加载。
+平台由标准 Vite mode env 文件中的 `VITE_PLATFORM` 选择，小游戏 AppID 来自 `VITE_APP_ID`。Web、微信和抖音共享 `src/main.ts`；资源统一通过 PixiJS `Assets` 加载。在 Vite 8 的 `pixifact({ codePackages: { game: 'src/game.ts' } })` 中声明[代码分包](./docs/zh/wechat-minigame.md#代码分包)，业务继续使用 `import('./game')`，小游戏端自动先加载对应原生分包。
+
+3D 游戏可选用 [`@pixifact/three`](./docs/zh/three.md)：Three.js 世界和 Pixifact 2D UI 共享 WebGL2 Canvas，继续沿用三端构建与代码分包。[可运行示例](./sample-projects/three-demo/README.md)包含 glTF 加载、OrbitControls、拾取和完整合成截图。
 
 当前 `pixifact-cli` 和 `create-pixifact` 都是 Bun-first 工具，需要本机安装 Bun。
+
+当前源码和脚手架固定使用 TypeScript `7.1.0-beta`；Editor 类型检查直接使用 Vue content mapper `4.0.0-alpha.3`，Vue runtime 保持 3.5。两项工具均处于预发布阶段，仓库开发环境与验证方式见 [测试说明](./internal-docs/testing/TESTING.md)。
 
 ## 核心心智
 
@@ -144,12 +154,19 @@ PixiJS 原生 `Container` 语义保持不变，尤其是 `width` / `height` 的 
 
 当前第一条可用闭环：
 
-- 固定三栏展示当前 Scene 的可编辑层级、长驻 Pixi Canvas 和 schema-driven Inspector。
-- 层级支持添加、复制、删除，以及拖拽节点行调整同级顺序或更换父节点；每次操作自动保存并可 Undo / Redo。
+- 四栏依次展示项目公共资产、当前 Scene 层级、长驻 Pixi Canvas 和 schema-driven Inspector；资产栏从顶栏下方延伸到底部，Scene 标签只占右侧编辑区域。侧栏可拖动调宽或收起，设置位于资产面板底部。
+- 界面采用 macOS 风格的系统字体与控件层次；可在设置中选择跟随系统、浅色或深色外观，默认深色，偏好保存在当前项目中。
+- 层级支持搜索节点、按类别添加、复制、删除，以及拖拽节点行调整同级顺序或更换父节点；右键节点可打开添加、复制、粘贴、删除菜单，容器末尾添加子节点，非容器在同级后方添加；操作可 Undo / Redo。
+- 画布显示 Scene 设计尺寸与缩放比例；Inspector 将变换、布局、节点属性和低频显示属性分组，布局控制的字段会提示对应约束。
 - 结构变化只替换 Scene 预览 root，Pixi Application 和 Canvas 保持长驻。
 - Inspector 输入时原地更新运行时节点，不重建 Pixi Application 或 Canvas。
-- 失焦或 Enter 后自动写回 `.scene`，Undo / Redo 后也会自动保存。
-- 写入携带文件版本；外部修改导致版本不一致时显示同步冲突，不静默覆盖。
+- Inspector 失焦或按 Enter 后提交当前编辑；默认显示“未保存”，通过顶部“保存”或 Ctrl/Cmd+S 写回 `.scene`。
+- 左侧栏底部“设置”可开启自动保存；设置保存在当前项目的 Editor UI 状态中，默认关闭。开启时会保存已有未保存修改，此后编辑和 Undo / Redo 会自动写回。
+- 一个 Editor 可打开多个 Scene 标签；切换时各自保留未保存修改、Undo / Redo、选择和画布视图。关闭未保存标签时可保存、放弃或取消；刷新页面会提示未保存修改。
+- 右键标签可关闭当前、其它、左边或右边标签；批量关闭逐个确认未保存修改，取消或保存失败会停止后续关闭。标签过多时可通过底部细滚动条横向浏览。
+- 拖动标签标题可调整顺序，靠近标签栏边缘时自动滚动，松开后保存顺序；按 Esc 或拖出标签栏松开可取消，当前 Scene 和未保存内容不受影响。
+- 标签列表和活动标签保存在项目 Editor UI 状态中，刷新后从磁盘重新打开；未保存草稿不会跨页面恢复。
+- 写入携带文件版本；外部修改干净标签时自动更新，脏标签保留草稿，保存遇到版本冲突时可比较、覆盖或放弃草稿。
 - 资产面板只索引项目内已有的 `.scene` 和图片，不提供图片导入或源资源编辑。
 
 在目标项目根目录启动：
@@ -173,6 +190,7 @@ CLI 是外部 Agent 操作 Pixifact 项目的主入口。Pixifact 不把内置�
 
 ```bash
 pixifact summary
+pixifact scene create src/scenes/Button.scene
 pixifact scene inspect --scene src/scenes/Button.scene
 pixifact scene validate --scene src/scenes/Button.scene
 pixifact scene validate --all
@@ -181,6 +199,14 @@ pixifact compile-scenes
 
 默认项目根目录是当前工作目录；不在项目根目录运行时再加 `--project-root <path>`。小范围改动可以校验单个 `.scene`；批量改动或不确定影响范围时使用 `scene validate --all` 校验所有 compiler Scene。
 
+检查任意 Scene 的静态画面不需要启动 Editor 或运行游戏：
+
+```bash
+pixifact scene screenshot --scene src/scenes/Button.scene --output /tmp/button.png
+```
+
+命令从磁盘读取 `.scene`、配对脚本接口和项目资源，使用与 Editor 相同的 Authoring Preview 输出设计尺寸 PNG；它需要本机安装 Google Chrome，但不会打开 Editor 窗口或执行项目脚本。
+
 Editor 运行且 Scene 已同步时，外部 Agent 可以读取当前 Scene 和选择：
 
 ```bash
@@ -188,7 +214,7 @@ pixifact editor context
 pixifact editor screenshot --output /tmp/scene.png
 ```
 
-`context` 返回项目、Scene revision、同步状态和当前 selection；`screenshot` 将当前 ready 的 Authoring Scene 以设计尺寸写为 PNG，不包含 Editor UI，也不受画布缩放和平移影响。两者都不修改 `.scene` 或执行项目 runtime。Agent 仍然直接修改 `.scene`，再运行文件校验命令。旧 `live ...` 命令和固定端口 bridge 已删除。
+`context` 返回项目、当前 Scene revision、selection，以及全部打开标签的路径和同步状态；当前 Scene 未同步时仍拒绝返回 context。`screenshot` 将当前 ready 的 Authoring Scene 以设计尺寸写为 PNG，不包含 Editor UI，也不受画布缩放和平移影响。两者都不修改 `.scene` 或执行项目 runtime。Agent 仍然直接修改 `.scene`，再运行文件校验命令。旧 `live ...` 命令和固定端口 bridge 已删除。
 
 ## Agent Runtime
 
@@ -197,12 +223,13 @@ Vite Web 游戏可以选择启用开发期 Runtime，让外部 Agent 不依赖�
 ```bash
 pixifact runtime list
 pixifact runtime tree --output .pixifact/runtime/tree.json
+pixifact runtime screenshot
 pixifact runtime state
 pixifact runtime logs --after 42
 pixifact runtime input click --x 640 --y 360
 ```
 
-游戏只需在 Vite 配置加入 `pixifactRuntimePlugin`，并在开发启动后调用一次 `registerPixiRuntime(app, { getState? })`。Runtime 直接遍历 `app.stage`，不建立 Scene Instance 树，不提供 eval 或状态 mutation，也不接入 Editor Authoring Preview。完整接入和边界见 [Agent Runtime](./docs/zh/runtime-agent.md)。
+游戏只需在 Vite 配置加入 `pixifactRuntimePlugin`，并在开发启动后调用一次 `registerPixiRuntime(app, { getState? })`。Runtime 直接遍历 `app.stage`，不建立 Scene Instance 树，不提供 eval 或状态 mutation，也不接入 Editor Authoring Preview。`runtime screenshot` 默认将当前 Pixi Canvas 保存到项目根下的 `.pixifact/runtime/frame.png`，也可通过 `--output <png-path>` 覆盖；截图不包含浏览器 UI 或 HTML/CSS。完整接入和边界见 [Agent Runtime](./docs/zh/runtime-agent.md)。
 
 ## 项目资产边界
 
@@ -248,6 +275,8 @@ skills/                         本仓库维护的 Codex skills
 
 ## 验证
 
+仓库维护使用 Bun 1.4.4 与 Node.js 24，与发布 CI 保持一致。Vite 自定义构建配置使用 `build.rolldownOptions`。
+
 优先运行最小相关验证。
 
 ```bash
@@ -283,7 +312,7 @@ skills/pixifact
 bun run skills:install
 ```
 
-从已发布包安装将由后续独立的 `pixifact-skills` 包提供；当前公开 npm 包只包含 runtime、CLI 和项目脚手架。
+`bun create pixifact my-game` 默认初始化 Git 仓库，并将 Pixifact skill 及完整离线参考安装到新项目的 `.agents/skills/pixifact/`；skill 随脚手架包分发，无需单独下载。
 
 ## 许可证
 

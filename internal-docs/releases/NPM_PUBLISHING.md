@@ -1,33 +1,46 @@
 # npm Publishing
 
-Pixifact 发布五个公开 npm 包：
+Pixifact 发布清单包含六个公开 npm 包：
 
 - `pixifact`
 - `@pixifact/platform-wechat`
 - `@pixifact/platform-douyin`
+- `@pixifact/three`
 - `pixifact-cli`
 - `create-pixifact`
 
-发布顺序是 `pixifact` -> 两个平台包 -> `pixifact-cli` -> `create-pixifact`。仓库使用 Changesets 管版本和 changelog，使用 GitHub Actions Trusted Publishing 发布 npm 包。
+发布顺序是 `pixifact` -> 两个平台包 -> `@pixifact/three` -> `pixifact-cli` -> `create-pixifact`。仓库使用 Changesets 管版本和 changelog，使用 GitHub Actions Trusted Publishing 发布 npm 包。`@pixifact/three` 已随 `0.20.0` 完成首次公开发布。
 
 ## 当前发布状态
 
-当前发布版本为 `0.7.0`：
+当前已发布版本为 `0.21.1`：
 
-- npm packages: `0.7.0`
-- git tag: `v0.7.0`
-- changelog sources: [`pixifact`](../../packages/pixifact/CHANGELOG.md)、[`pixifact-cli`](../../packages/pixifact-cli/CHANGELOG.md)、[`create-pixifact`](../../packages/create-pixifact/CHANGELOG.md)
+- npm packages: 六包 `0.21.1`，`latest` 均为 `0.21.1`
+- git tag: `v0.21.1`，release commit `e14c606`
+- changelog sources: [`pixifact`](../../packages/pixifact/CHANGELOG.md)、[`pixifact-cli`](../../packages/pixifact-cli/CHANGELOG.md)、[`create-pixifact`](../../packages/create-pixifact/CHANGELOG.md)、[`@pixifact/three`](../../packages/three/CHANGELOG.md)
 
-本次发布记录见 [`v0.7.0.md`](./v0.7.0.md)。
+本次发布记录见 [GitHub Release v0.21.1](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1)。本版本修复 Windows 下模板本地命令包装器报告 `bun is not installed in %PATH%` 的问题；game / minimal 的 dev、build、compile、editor 和 validate 脚本改为 `bun run --bun pixifact ...`。已有项目需修改原有 `package.json` 脚本，更新依赖不会自动改写。尚未完成 Windows 实机复测。
+
+[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/44102664890) 已通过 32 个测试文件 / 454 项测试、Editor 类型检查、全部构建、六包内容，以及仓库外 minimal/game 模板和 Web / 微信 / 抖音的 2D / Three 安装矩阵。六包均通过 Trusted Publishing 发布；官方 registry 已确认目标版本与 `latest` 均为 `0.21.1`，正式 tarball 的 SHA-1 / SHA-512、SRI 和 provenance subject digest 一致，来源均指向 `e14c606`、`v0.21.1` 和本次 workflow。正式 create-pixifact tarball 中的两套模板脚本、内部依赖和缓存排除已确认。npm 发布后曾短暂返回旧版本，已等待至六包均公开可用。
+
+上一版本 [GitHub Release v0.21.0](https://github.com/hxg2050/pixifact/releases/tag/v0.21.0) 直接迁移 TypeScript 7.1 官方 API 与 Vue content mapper，契约提取改为 Promise，构建配置改用 Rolldown API，并升级 PixiJS 8.22、Three r187 与相关第三方库。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/42334914317) 已通过 32 个测试文件 / 452 项测试、Editor 类型检查、全部构建、六包内容，以及仓库外安装矩阵。六包 `0.21.0` 均通过 Trusted Publishing 发布，正式 tarball 摘要与来源已核对。
+
+上一版本 [GitHub Release v0.20.1](https://github.com/hxg2050/pixifact/releases/tag/v0.20.1) 支持 Editor 图片资源双击系统打开，并完成 Three 首次 OIDC 自动发布验证。[对应发布工作流](https://github.com/hxg2050/pixifact/actions/runs/42260513202) 通过 32 个测试文件 / 451 项测试、全部构建、六包内容与仓库外安装验收，六包 `0.20.1` 均通过 Trusted Publishing 发布。
+
+上一版本 [GitHub Release v0.20.0](https://github.com/hxg2050/pixifact/releases/tag/v0.20.0) 包含可选 Three.js 插件、微信和抖音小游戏代码分包、Scene 与代码分包组合构建修复，以及 Editor 按 Scene 依赖缓存和标签切换优化。该版本[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/42186682425) 通过 32 个测试文件 / 443 项测试、全部构建、六包内容和仓库外安装验收。新包 `@pixifact/three@0.20.0` 使用 npm 网页认证完成首次手动发布，tarball shasum 与 CI 一致（`946ecfcf138b999de6075fa7eca60e4bf3606391`）；原有五包通过 Trusted Publishing 发布，同一 workflow 重跑成功。
+上一版本发布记录见 [GitHub Release v0.19.0](https://github.com/hxg2050/pixifact/releases/tag/v0.19.0)、[GitHub Release v0.18.0](https://github.com/hxg2050/pixifact/releases/tag/v0.18.0)、[GitHub Release v0.17.0](https://github.com/hxg2050/pixifact/releases/tag/v0.17.0)、[GitHub Release v0.16.0](https://github.com/hxg2050/pixifact/releases/tag/v0.16.0)、[GitHub Release v0.15.0](https://github.com/hxg2050/pixifact/releases/tag/v0.15.0)、[`v0.14.0.md`](./v0.14.0.md)、[`v0.13.0.md`](./v0.13.0.md)。
+历史发布记录见 [`v0.12.0.md`](./v0.12.0.md)、[`v0.11.2.md`](./v0.11.2.md)、[`v0.11.1.md`](./v0.11.1.md)、[`v0.11.0.md`](./v0.11.0.md)。
 首个 npm 发布记录见 [`v0.1.3.md`](./v0.1.3.md)。
 
-Trusted Publishing 已在 npm 网站为五个包配置同一 `publish.yml`；后续正常发布路径不需要本地 npm token。
+六包均已完成 npm Trusted Publisher 的 OIDC 发布验证。`@pixifact/three` 在用户安全密钥验证后保存的 GitHub Actions 连接为：`hxg2050/pixifact`、`publish.yml`、Environment 留空，允许 `npm publish`。`0.20.1` 的 CI 完成 Three 首次 OIDC 发布；`0.21.1` 六包继续通过同一 workflow 发布，官方 registry 返回的 attestations 已核对来源和下载包摘要。正常发布路径不需要本地 npm token。
 
 ## 新包首次发布
 
-npm Trusted Publishing 只能配置已经存在的包。`@pixifact/platform-wechat` 和 `@pixifact/platform-douyin` 已在 `0.7.0` 完成首次手动发布，并配置 GitHub Actions Trusted Publisher：repository 为 `hxg2050/pixifact`，workflow filename 为 `publish.yml`，允许 `npm publish`。
+npm Trusted Publishing 只能配置已经存在的包。首次发布新的公开包时，先执行 `release:version` 生成正式版本并推送 tag，由 `publish.yml` 完成发布前检查；然后使用有对应发布权限的 npm 账号手动发布该包。发布成功后立即在该包的 npm Settings 中配置 GitHub Actions Trusted Publisher：repository 为 `hxg2050/pixifact`，workflow filename 为 `publish.yml`，允许 `npm publish`。
 
-后续版本开始五个包均由 tag workflow 通过 Trusted Publishing 发布。
+等待新包在 npm registry 可查询后，重跑同一 tag 的失败 workflow；不要再次运行会创建同名 tag 的 `release:publish`。workflow 会跳过已经存在的版本，并通过 Trusted Publishing 发布其余包。
+
+npm 新建的 Trusted Publisher 配置必须在 2 天内完成首次成功发布，否则会过期。首次手动发布后，本次 workflow 会跳过该版本，因此不能据此认定新包的 OIDC 配置已经验证；下一次通过 CI 发布前应检查配置，过期时重新添加。规则见 [npm Trusted publishing 文档](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry)。
 
 ## 日常变更
 
@@ -37,7 +50,7 @@ npm Trusted Publishing 只能配置已经存在的包。`@pixifact/platform-wech
 bun run changeset
 ```
 
-按提示选择包和 semver 类型。当前五个发布包在 `.changeset/config.json` 中配置为 fixed group，因此会保持同版本发布：`pixifact`、`pixifact-cli`、`create-pixifact`、`@pixifact/platform-wechat` 和 `@pixifact/platform-douyin`。
+按提示选择包和 semver 类型。当前六个发布包在 `.changeset/config.json` 中配置为 fixed group，因此会保持同版本发布：`pixifact`、`pixifact-cli`、`create-pixifact`、`@pixifact/platform-wechat`、`@pixifact/platform-douyin` 和 `@pixifact/three`。
 
 ## 准备发布
 
@@ -50,10 +63,10 @@ bun run release:version
 这个命令会：
 
 - 执行 `changeset version`
-- 更新五个发布包版本
+- 更新六个发布包版本
 - 更新 `CHANGELOG.md`
 - 删除已消费的 changeset 文件
-- 同步 `packages/create-pixifact/templates/minimal/package.json` 中的 `pixifact` / `pixifact-cli` 版本
+- 同步 `packages/create-pixifact/templates/minimal/package.json` 和 `templates/game/package.json` 中的 `pixifact` / `pixifact-cli` 版本
 - 更新 `bun.lock`
 
 检查生成结果：
@@ -65,24 +78,38 @@ git diff
 提交 release commit：
 
 ```bash
-git add .
+git add <本次发布相关文件>
 git commit -m "Release vX.Y.Z"
 ```
 
-## 发布前检查
+不要使用 `git add .`，避免把工作区中无关改动带入 release commit。
 
-```bash
-bun run release:check
-```
+## 快速发布流程
 
-这个命令会运行：
+日常 patch / minor / major 发布使用以下快速路径：
+
+1. 创建 changeset。
+2. 运行 `bun run release:version` 生成版本和 changelog。
+3. 审阅 `git diff`，只暂存本次发布相关文件并提交 release commit。
+4. 确认工作区干净后运行 `bun run release:publish`。
+5. 等待 `publish.yml` 对 tag 执行完整验证和 Trusted Publishing。
+6. 发布完成后核对 GitHub Actions、npm registry 和 GitHub Release。
+
+本地不再运行完整发布检查，也不执行 `npm publish`。本地只负责生成版本、提交变更和推送 `main` / `vX.Y.Z` tag。工作区中已有的无关改动必须留在发布提交之外；`release:publish` 要求工作区干净。
+
+## 发布前检查（GitHub Actions）
+
+推送 `vX.Y.Z` tag 后，`.github/workflows/publish.yml` 自动运行：
 
 - `bun run test`
+- `bun run editor:typecheck`
 - `bun run build`
 - `bun run editor:frontend:build`
 - `packages/create-pixifact` build
-- 五个发布包的 `npm pack --dry-run --json`
-- 当前 `pixifact` / `pixifact-cli` tarball 在仓库外 `adventure-ui-demo` 副本中的安装、CLI、构建和 Editor 启动冒烟
+- 六个发布包的 `npm pack --dry-run --json`
+- 当前 `create-pixifact` tarball 在仓库外生成 Git 仓库和完整项目 skill；`pixifact` / `pixifact-cli` tarball 的安装、CLI、构建和 Editor 启动冒烟
+- Three 示例使用六包 tarball 在仓库外安装，并构建 Web / 微信 / 抖音
+- 六个包的 npm Trusted Publishing（新包首次发布需先配置）
 
 ## 触发发布
 
@@ -92,7 +119,7 @@ bun run release:check
 bun run release:publish
 ```
 
-脚本会读取五个发布包版本，确认版本一致，然后：
+脚本会读取六个发布包版本，确认版本一致，然后：
 
 - 创建 `vX.Y.Z` tag
 - 向当前 `main` 分支配置的 upstream remote push `main`
@@ -102,24 +129,18 @@ bun run release:publish
 
 ## 发布后验证
 
-确认 npm registry 看到新版本：
+等待 GitHub Actions 成功后，确认 npm registry 看到新版本：
 
 ```bash
 npm view pixifact version --registry https://registry.npmjs.org/
+npm view @pixifact/platform-wechat version --registry https://registry.npmjs.org/
+npm view @pixifact/platform-douyin version --registry https://registry.npmjs.org/
+npm view @pixifact/three version --registry https://registry.npmjs.org/
 npm view pixifact-cli version --registry https://registry.npmjs.org/
 npm view create-pixifact version --registry https://registry.npmjs.org/
 ```
 
-做一次真实安装冒烟：
-
-```bash
-tmp="$(mktemp -d)"
-cd "$tmp"
-bun create pixifact npm-smoke
-cd npm-smoke
-bun install
-bun run build
-```
+不再要求本地执行 npm registry 安装冒烟；发布 workflow 已完成发布包 tarball 的仓库外安装、CLI、构建和 Editor 启动冒烟。
 
 创建 GitHub Release：
 

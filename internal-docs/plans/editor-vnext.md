@@ -1,5 +1,124 @@
 # Editor vNext
 
+后续已实施的 [手动保存](./editor-manual-save.md) 与 [多 Scene 标签](./editor-multi-scene-tabs.md) 决策覆盖下文的首版单 Scene、自动保存约束；下方进度记录保留当时的实现历史。
+
+## 2026-11-07：发布 0.21.0
+
+Goal：将 TypeScript / Vue mapper 迁移和第三方依赖升级统一发布为六包 0.21.0，包含 @pixifact/three。
+
+Decisions：用户已明确授权发布。采用 minor 版本 0.21.0，六包 fixed group 保持一致；通过 Changesets 生成版本和中文 changelog，并同步模板、内部依赖与平台 peer。沿用 NPM_PUBLISHING.md 快速路径，本地审查版本与依赖后提交、推送 main / tag，由 publish.yml 执行完整验收和 Trusted Publishing；完成后核对六包 registry / latest / provenance，创建 GitHub Release 并更新本地记录。
+
+Non-Goals：继续升级第三方依赖、增加产品功能、手动 npm publish 或把未验证的小游戏真机结果标成通过。
+
+Public API / User-Facing Behavior：六包与模板使用 0.21.0。发布说明明确契约提取 API 改为 Promise、TypeScript 7.1 Beta / Vue mapper Alpha 状态、Vite 8.3.6 与 Rolldown 配置、Three r187 / PixiJS 8.22，以及 WeakRef / FinalizationRegistry 原生要求。
+
+Implementation Scope：Changesets 消费后的六包 manifest / changelog、模板版本、锁文件、发布计划 / 状态 / 入口文档，以及 GitHub tag / workflow / Release。
+
+Test Plan：本地核对六包版本、模板 / 内部依赖 / peer、frozen-lockfile 和 diff；tag CI 验证全量测试、Editor 类型、全部构建、六包内容及仓库外安装矩阵。发布后直接查询官方 npm registry，确认六包目标版本、latest、tarball 和来源证明；核对 GitHub Release 与工作区状态。
+
+Verification：初始工作区干净，当前六包 latest 均为 0.20.1，0.21.0 尚不存在；GitHub 账号与 publish.yml 已核对可用。远端 main 无新增提交，本地包含两项待发布升级。上一阶段两轮完整 release:check / 452 项通过。本地生成后的六包版本 / changelog、模板版本、内部依赖、平台 / Three peer、frozen-lockfile 和 diff 检查均通过。
+
+Progress：
+- [x] 核对授权范围、发布流程和远端状态。
+- [x] 生成 0.21.0 版本与中文 changelog，审阅并提交。
+- [x] 推送 tag，跟进 CI 完整验收与六包发布。
+- [x] 核对 registry / provenance，创建 Release，更新记录与提交。
+
+Resume Protocol：先读本节、查看 git status 和 tag / CI 状态，已存在的 tag 不重复创建；如需重试只重跑对应 workflow。
+
+Resume Notes：
+- Done：Release commit e5efd84、v0.21.0、六包 manifest / changelog / 模板同步及 Trusted Publishing 全部完成。CI 通过 32 文件 / 452 项、Editor 类型、全部构建、包内容与仓库外安装矩阵。六包目标版本与 latest 均为 0.21.0；实际下载 tarball 的 SHA-1 / SHA-512 / SRI 与 provenance subject 一致，工作流、tag 和来源 commit 已逐包核对。GitHub Release 已公开并设为 latest，发布记录已更新并随本节提交。
+- Current State：发布成功。npm 处理延迟已等待解决，包含 @pixifact/three 的六包均公开可下载；发布记录见 https://github.com/hxg2050/pixifact/releases/tag/v0.21.0 。小游戏真机 GPU 表现仍需设备验收，此次不作已验证声明。
+- Next：本次发布无剩余工作。
+
+## 2026-11-07：第三方依赖升级
+
+Goal：将构建、Editor、渲染、测试和发布工具升级到当前版本，保留刚完成的 TypeScript / Vue mapper 路线，完成实际三端与仓库外安装验收。
+
+Decisions：固定 TypeScript 7.1.0-beta 和 Vue content mapper 4.0.0-alpha.3；分批升级 Vite 8.3.6、Vue 3.5.45、Pinia 4.1.0、Reka 2.11.0、Playwright 1.65.0 等 Editor / 构建依赖，PixiJS 8.22.0 与 Three r187，再迁移 Vitest 5.1.0、Happy DOM 21.0.4、magic-string 1.4.5、Changesets 3.0.3。仓库、模板和 CI 的 Bun 对齐 1.4.4，Node 类型对齐 CI 的 Node 24；本机验证使用已安装的 Node 24.21.0。所有调用方直接迁移，不新增旧版本兼容层或 fallback。
+
+Non-Goals：更改 Scene 格式、添加产品功能、调整 TS / mapper 的预发布版本、发布 npm 包或创建 release tag。
+
+Public API / User-Facing Behavior：生成项目使用新版依赖；Three 插件要求 r187。现有 Scene、Editor、分包、资源加载和 Web / 微信 / 抖音出包行为由回归验收保持。
+
+Implementation Scope：依赖声明与锁文件、脚手架及示例、CI / 工具链说明、新依赖引起的必要 API 迁移及既有测试中的真实回归覆盖。Vite 配置直接使用 rolldownOptions 和 Rolldown 类型，移除旧 Rollup 别名；在新版 Rolldown 下取消旧的 inlineConst: false 绕行设置，明确 Vite peer 为 >=8.3.6 <9。
+
+Test Plan：以 b0fa7da 已通过的 32 文件 / 452 项和完整 release:check 为基线；分批执行最小 Editor / CLI / 渲染 / 分包检查，记录实际失败再迁移。验证真实 Chrome 中 2D / 3D 合成、截图、原生 TS 与 Vue 类型检查、三端构建、sourcemap、Changesets 只读状态、六包内容、仓库外模板和安装矩阵。最终执行 frozen-lockfile、完整 release:check、diff 检查并仅提交本轮 tracked 文件。
+
+Verification：升级前工作区干净；已核对 npm 官方版本及 Vitest / Three / Changesets 迁移资料。基线验证复用上一节最终验收。第一批 Editor 类型检查、前端构建和 3 文件 / 141 项通过。渲染升级后分包 VM 测试 4 项 Red：合成 fixture 缺少显式 experimentalDecorators，产物保留了未转换的 @scene()；fixture 对齐实际项目配置后，平台 / Three 8 文件 / 39 项和 runtime 构建通过。真实 Chrome 156 在 2 倍像素比下完成 3D + UI 合成、UI 点击屏蔽世界拾取、拖动相机、模型拾取、800×600 / 640×480 resize 和 CLI 合成截图，页面错误为零。测试工具升级后首次全量 31 文件 / 355 项通过，Scene compiler suite 因装饰器未转换而失败；测试执行器显式指定既有 TypeScript 装饰器语义后，该文件 97 项通过。
+
+Progress：
+- [x] 核对规范、依赖目标、官方迁移说明和环境。
+- [x] 构建 / Editor 依赖与 Bun / Node 类型升级及验证。
+- [x] 渲染依赖升级、实际 WebGL 与三端验收。
+- [x] 测试 / 发布工具升级、全量验证、文档与提交。
+
+Resume Protocol：先读本节、检查 git status；从 Resume Notes 的最小失败项继续。
+
+Resume Notes：
+- Done：依赖与锁文件、模板 / 示例、Bun / CI、Three 版本约束和原生 WeakRef / FinalizationRegistry 要求已同步；141 项 Editor / CLI、39 项平台 / Three、97 项 Scene 和真实 Chrome 合成验收通过。
+- Current State：两轮完整 release:check 均通过 32 文件 / 452 项、Editor 类型检查、全部构建、六包内容、仓库外两个模板和 Web / 微信 / 抖音的 2D / Three 安装矩阵；最终一轮包含 Rolldown API 迁移和取消旧 inlineConst 设置。Changesets 3 在带 Bun lockfile 的隔离 workspace 中验证六包统一升版与模板同步通过；无 changeset 的 version 明确退出 1，本仓库未升版。三个示例原生 TS 类型检查、最终 frozen-lockfile、真实 Scene 截图和 diff 检查通过。工作区仅含本轮 tracked 变动并随本节提交；小游戏真机 GPU 与其 JS 引擎能力仍需设备验收，不能由构建 / VM / Chrome 测试替代。
+- Next：本轮升级完成，未创建 release tag 或发布 npm；后续发布按独立任务执行。
+
+## 2026-11-07：TypeScript 7.1 与 Vue content mapper
+
+Goal：框架、CLI、示例与脚手架直接使用 TypeScript 7.1 官方 API，Editor 使用 Vue content mapper 类型检查。
+
+Decisions：用户已选择不使用桥接；固定 `typescript@7.1.0-beta` 和 `@vue/content-mapper@4.0.0-alpha.3`，删除旧 Compiler API、vue-tsc、旧 Rollup TypeScript 构建入口及其专用依赖。保留 Scene 契约与代码分包语义；契约提取改用官方异步 API，并迁移所有调用方（同步 API 在 Bun 中访问 stdout._handle.fd 失败，异步 API 已实测通过）。不引入旧 TypeScript 别名、兼容层或 fallback。契约提取使用新官方 AST API；分包使用 Vite 自带 AST 与现有 magic-string 生成映射，避免重新打印源码导致映射偏移。预发布版本状态在维护文档中明确记录。
+
+Non-Goals：其他第三方库的批量升级、改变 Scene 格式或游戏运行时语义、自动发布新版本。
+
+Public API / User-Facing Behavior：契约提取与内置契约读取 API 改为 Promise，所有调用方直接 await；Scene inspect / validate / compile、Editor 和三端出包保持现有行为；`editor:typecheck` 改为 `tsc --runExternalCode --noEmit`。
+
+Implementation Scope：Scene script extractor、Vite 分包转换、生成模块测试、依赖与锁文件、各 tsconfig、脚手架模板、CI 与相关维护文档。
+
+Test Plan：先跑 Scene 接口和分包既有测试基线，切换依赖后记录失败；迁移后验证契约提取、生成模块执行、真实 Web / 微信 / 抖音构建及 sourcemap。Editor 同时验证正确 Vue 组件通过、错误模板属性被拒绝和真实 Editor 类型检查；随后全量测试、runtime / frontend / scaffold 构建、六包内容与仓库外安装验收。检查锁文件无旧 TS / bridge，工作区只提交本轮 tracked 变动。
+
+Verification：基线 Scene 接口与分包测试 2 文件 / 31 项通过；换依赖后既有测试 27 项 Red，迁移后恢复通过。Node / Bun 1.3.13 异步 API 探针、Vue CLI 正反例、变量捕获与 sourcemap 精确行列回归通过。第一轮完整 release:check 通过 32 文件 / 452 项、Editor 类型检查、全部构建、六包内容与仓库外安装；两个生成模板及 2D / Three 示例也经过原生 tsc。最终审查补充无插值模板字符串 import() 回归，在微信 / 抖音各复现 1 项 Red；已保留该静态导入语义。修复后相关平台 / Three 测试 2 文件 / 17 项通过，最终完整 release:check 再次通过 32 文件 / 452 项、Editor 类型检查、全部构建、六包内容、仓库外 Web / 微信 / 抖音 / Three 安装、两个生成模板类型检查与构建；bun install --frozen-lockfile 和 git diff --check 通过。
+
+Progress：
+- [x] 读取规范与依赖、确认官方新路线和用户授权范围。
+- [x] 核对 API、测试基线并记录 Red。
+- [x] 迁移实现、配置、依赖与测试。
+- [x] 完成最小及全量验证、文档和提交。
+
+Resume Protocol：先读本节、检查 git status 和下列 Resume Notes，继续最小失败项。
+
+Resume Notes：
+- Done：官方异步 API、Vite 原生 AST 分包与源码映射、Vue content mapper、Reka as-child 原生属性、依赖 / 锁文件、模板 / 示例、CI 与维护说明均完成；原生 Vue 错误定位、变量捕获、模板字符串导入和源码行列映射有持续回归覆盖。最终 452 项及完整 release:check 通过，三个仓库内示例原生类型检查通过。
+- Current State：已完成并随本节提交，工作区只纳入本轮 tracked 变动。最初一次 Bun help 子进程内存分配 stderr 在独立 CLI 65 项和两轮完整 452 项复测中均未重现；截图命令异步等待与模板字符串导入遗漏均已修复。工具链使用明确固定的 Beta / Alpha 版本，本轮不发布 npm 版本。
+- Next：本轮无剩余工作；后续发布按单独的版本发布任务执行。
+
+## 2026-11-07：图片资源双击系统打开
+
+Goal：补齐现有资产面板的图片双击行为，通过本机系统默认程序打开原始文件。
+
+用户追加要求：完成后发布更新；本次按固定六包发布 `0.20.1`，由 tag workflow 完成发布检查并验证 Three 的首次 OIDC 发布。
+
+Decisions：保留 Scene 双击在 Editor 中编辑、图片单击预览和 Pointer 拖拽；不扩大资产面板的文件类型。浏览器通过同源 POST 请求本地服务，复用项目根路径校验，服务仅接受现有文件；使用 Node 标准库和系统原生打开命令，不引入依赖。打开失败在现有错误区域显示，不改变 Scene 文档和选区。
+
+Non-Goals：新增资源类型浏览、内嵌源资源编辑器、文件管理和默认程序配置。
+
+Public API / User-Facing Behavior：图片双击调用系统默认程序；内部新增 `POST /api/open-file?path=<项目相对路径>`。
+
+Implementation Scope：AssetsPanel、Editor API、EditorApp 和本地服务；补充既有 UI / 服务测试和 CLI README。
+
+Test Plan：先验证双击请求链路和失败提示；服务覆盖默认程序委派、含空格及中文路径、同源限制、项目根 / 符号链接边界、目录拒绝、文件删除和启动失败。运行相关测试、Editor 类型检查及构建，并在 macOS 浏览器验证实际系统打开。
+
+Verification：新增测试先以 9 项失败复现入口缺失；实现后相关 82 项测试通过，全量 32 个文件 / 451 项测试通过，`editor:typecheck`、`editor:frontend:build` 和 `git diff --check` 通过。服务测试使用 Node Request；通知合并测试改在可控事件边界验证，保留实际目录监听集成覆盖，避免依赖 macOS 原生事件批次。macOS Chrome 实测单击图片预览、双击一次 POST、系统“预览”显示含中文 / 空格 / 特殊字符的原始图片；源文件、当前 Scene、选区和单 Canvas 保持，删除图片后返回 404 并显示原因，浏览器无异常。Windows / Linux 的委派参数已自动测试，尚无实机验收。浏览器记录位于 `/tmp/pixifact-system-open-browser.json`。
+
+发布验证：[v0.20.1 发布 CI](https://github.com/hxg2050/pixifact/actions/runs/42260513202) 通过 32 个文件 / 451 项测试、全部构建、六包内容和仓库外安装验收。六包通过 Trusted Publishing 发布，npm registry 的目标版本和 `latest` 均为 `0.20.1`；Three 首次 OIDC 发布成功并生成 provenance。[GitHub Release](https://github.com/hxg2050/pixifact/releases/tag/v0.20.1) 已发布。
+
+Progress：
+- [x] 检查当前 UI、项目服务、BDD 和既有计划，确认图片双击入口缺失。
+- [x] 补充失败测试，实现并验证系统打开。
+- [x] 发布 `0.20.1`，核对六包 registry、发布 CI 和 Three 首次 OIDC 验证。
+
+Resume Notes：
+- Done：系统打开、错误反馈、路径边界、UI 回归、类型检查、构建和 macOS 实际窗口验收完成；全量 451 项通过，六包 `0.20.1` 已发布。
+- Current State：功能提交 `262a9aa`；版本提交 `5deb12a` 与 tag `v0.20.1` 已推送，发布 CI、六包 npm / latest、GitHub Release 和 Three 首次 OIDC 验证完成。
+- Next：本轮无剩余工作；按后续用户需求继续。
+
 状态：活跃，第一条浏览器 Editor 纵向闭环已完成
 权威范围：Pixifact Editor vNext 的产品边界、用户行为、数据流和首版实现范围
 上游文档：[./index.md](./index.md)、[../../AGENTS.md](../../AGENTS.md)
@@ -75,6 +194,7 @@
 - authoring 预览不触发 Scene 的游戏生命周期和交互事件。
 - authoring 预览不导入或执行项目 TypeScript；Bun Host 静态提取配对脚本契约，浏览器只解释 `.scene` 与只读 interface。
 - Inspector 由 Pixi 节点 schema 和 Scene interface 驱动，负责 Scene 根、节点、Scene Instance props 和 events。
+- Inspector 的“节点”区域提供可编辑的稳定 `id`；失焦或 Enter 提交 `setNodeId`，空值和重复 ID 拒绝，成功后选区跟随新的 locator 并支持 Undo / Redo；不自动修改配对脚本的 `@part` 契约。
 - Slot 内容通过层级树编辑；Inspector 只显示 slot 名称与节点数量。
 - 属性控件区分显式值与 schema 默认值；重置操作从 `.scene` 删除显式属性。
 - Inspector 不显示 binding 原始数据、contract dump、compiler 调试信息和修复命令。
@@ -142,6 +262,7 @@
 - [ ] 使用 Vitest 与 Vue Test Utils 为固定三栏、单 Scene 导航、层级、资产、画布和 Inspector 补 UI 测试；当前已覆盖 Pinia 边界、单 Scene 导航、层级结构操作、资产拖入与 Inspector preview / commit。
 - [x] 为外部 `.scene` / 脚本 / 图片变化补集成测试。
 - [x] 为新的只读 Editor context 补 CLI / 服务集成测试，不恢复旧 `live ...` 命令。
+- [x] 为 Inspector 节点 ID 编辑补提交、重复 ID、选区重定位和 Undo / Redo 测试。
 - [x] 为只读 `editor screenshot` 补 Host / 浏览器 session / CLI 测试，并验证 Scene 设计尺寸、zoom / pan 无关和 PNG 非空。
 - [ ] 在桌面浏览器视口完成布局、无重叠、拖拽与 Inspector 实时反馈的人工验证；当前已完成固定三栏、Canvas 非空、属性实时反馈、层级添加、自动保存和 Undo 验收。
 
@@ -181,7 +302,9 @@ rtk bun run pixifact -- editor
 - [x] 实现项目图片拖入 Inspector 图片资源字段，支持设置、替换和 Undo，不增加资源选择弹窗。
 - [x] 将资产面板改为过滤后的项目相对目录树，保留 Scene 打开、图片拖拽和当前 Scene 高亮。
 - [x] 在资产目录树的图片行显示紧凑真实缩略图，不增加网格模式或新面板。
+- [x] 让资产目录首次仅展开当前 Scene 路径，并将用户展开集合保存为项目本地 UI 状态。
 - [x] 实现撤销、重做、复制、删除和 Escape 的基础快捷键，并保护可编辑表单控件。
+- [x] 接入 Inspector 节点 ID 编辑，保持稳定 locator、预览重建和配对脚本契约边界。
 
 ## Resume Protocol
 
@@ -193,7 +316,7 @@ rtk bun run pixifact -- editor
 
 ## Resume Notes
 
-Last updated: 2026-08-05
+Last updated: 2026-08-17
 
 Done:
 - 完成 `pixifact editor` 本地 Bun 服务、127.0.0.1 绑定、系统浏览器启动、项目索引、受 project root 约束的文件读取和 versioned Scene write。
@@ -222,6 +345,7 @@ Done:
 - `editor context` 返回 Scene root 或 Compiler node selection，并在磁盘 revision 不一致、Scene 未同步或解析失败时拒绝返回旧 selection。
 - 外部 Scene 重载按路径合并并串行执行，选择只在原位修改、id rename 或唯一 id 移动时保守重定位。
 - 真实浏览器验收已完成外部 `BottomMenu.scene` 的 `背包 -> 背包验收 -> 背包` 往返修改；Editor 自动刷新 revision 并保留确定的选择，Canvas 始终只有一个，示例 Scene 最终无 diff，当前 Host 无 console warning/error。
+- Inspector 节点 ID 已支持失焦 / Enter 提交、重复与空值拒绝、选区迁移、预览重建和 Undo / Redo；不自动修改配对脚本 `@part` 契约。
 - 全量测试为 16 个测试文件、222 个测试，`editor:typecheck`、`editor:frontend:build` 和包构建均通过。
 - 顶栏手动刷新会等待当前 Scene 同步，重新读取项目索引、脚本接口和 Scene；同 revision 保留选择与 Undo / Redo，并通过更新 project tree 强制重建图片预览。
 - 真实浏览器验收已完成 `背包 -> 背包刷新 -> 手动刷新 -> Undo 背包`；刷新前后选择保持为 `bagButton`、Undo 仍可用、Canvas 始终只有一个，示例 Scene 最终无 diff，当前 Host 无 console warning/error。
@@ -243,7 +367,7 @@ Done:
 - Inspector 通过 Compiler field schema 的 `resource: image` 识别 `texture`，项目图片拖入后设置或替换项目相对路径；普通字符串、Scene 资产和 Binding 字段不接收。
 - 图片资源 Command 复用自动保存与 Undo / Redo，但不走通用字符串增量赋值；Authoring Preview 重建 Scene root 并通过项目资源加载器得到 Pixi Texture，Application 与 Canvas 保持长驻。
 - 真实浏览器验收完成 `map.svg -> bag.svg -> Undo map.svg`，两次均保持“已同步”，新版页面无可见错误，示例 Scene 最终无 diff。
-- 资产面板直接从 `project.files` 构建项目相对目录树，只保留 Scene 和图片；目录默认展开并支持本地折叠，文件夹优先排序，不新增 Pinia 项目状态或资源管理入口。
+- 资产面板直接从 `project.files` 构建项目相对目录树，只保留 Scene 和图片；首次打开时目录默认折叠，仅展开当前 Scene 的祖先路径。用户调整后的展开集合保存到 Git 忽略的 `.pixifact/editor/ui-state.json`，并由本地 Editor 服务跨重启恢复；文件夹优先排序，不新增 Pinia 项目状态或资源管理入口。
 - 真实浏览器验收完成多级目录缩进、完整路径提示、当前 Scene 高亮、图片与其他 Scene 拖拽光标、`assets` 折叠 / 展开和双击打开 `Main.scene`，console 无 error。
 - 图片资产行使用受项目根保护的 `/api/file` 显示 18 x 18 真实缩略图；项目索引更新会递增 URL generation，避免外部替换图片后继续显示浏览器缓存。
 - 真实浏览器验收完成 13 张 SVG / PNG 缩略图加载；图片自然尺寸均非零，显示尺寸均为 18 x 18，目录树行高保持 29px，console 无 error。
@@ -264,10 +388,11 @@ Current State:
 - 顶栏返回 / 前进和 Scene Instance 双击入口已闭环，并按每个历史位置恢复 selection 与画布视图。
 - CLI 已提供 `editor screenshot --output <png-path>`；成功输出 Scene、revision、设计尺寸、字节数和绝对输出路径。
 - Inspector 已支持把资产面板中的项目图片拖入 `texture` 字段进行设置或替换，不包含点击选择器、搜索或资源管理能力。
-- 资产面板按项目真实目录展示 Scene 和图片，目录可折叠；Scene 双击与既有资产 Pointer 拖拽流程保持不变。
+- 资产面板按项目真实目录展示 Scene 和图片，首次仅展开当前 Scene 路径并持久恢复用户的目录展开集合；Scene 双击与既有资产 Pointer 拖拽流程保持不变。
 - 资产目录树的图片行显示紧凑真实缩略图，并保留单列树布局与父行 Pointer 拖拽。
 - Editor 已提供基础编辑快捷键，并在可编辑表单控件聚焦时不接管按键。
-- 当前测试集为 19 个测试文件、269 个测试；默认并行全量测试、核心包构建、Editor 前端构建、包内容检查和发布安装 smoke 均通过。
+- Inspector 节点 ID 支持在“节点”区域编辑，提交后沿用新 locator，重复与空值被拒绝，Undo / Redo 和预览重建保持可用；配对脚本 `@part` 不由 Editor 自动修改。
+- 当前测试集为 25 个测试文件、314 个测试；默认并行全量测试、核心包构建和 Editor 前端构建均通过。
 
 Currently Failing:
 - 无。

@@ -1,0 +1,24 @@
+{
+  "name": "pixifact-game-starter",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "bun@1.4.4",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --bun pixifact dev --mode development --project-root .",
+    "build": "bun run --bun pixifact build --mode production --project-root .",
+    "compile": "bun run --bun pixifact compile-scenes --project-root .",
+    "editor": "bun run --bun pixifact editor --project-root .",
+    "validate": "bun run --bun pixifact validate --mode production --project-root .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pixi.js": "8.22.0",
+    "pixifact": "^0.21.1"
+  },
+  "devDependencies": {
+    "pixifact-cli": "^0.21.1",
+    "typescript": "7.1.0-beta",
+    "vite": "^8.3.6"
+  }
+}

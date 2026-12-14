@@ -3,9 +3,9 @@ import type { SceneDocumentSyncState } from '../document/SceneDocument';
 
 export const useEditorUiStore = defineStore('editorUi', {
     state: () => ({
-        activeLeftTab: 'hierarchy' as 'hierarchy' | 'assets',
         currentScenePath: undefined as string | undefined,
         selectedLocator: undefined as string | undefined,
+        selectedLocators: [] as string[],
         syncState: 'synced' as SceneDocumentSyncState,
     }),
 });

@@ -1,6 +1,6 @@
 ---
 name: pixifact
-description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文件、维护同名 Scene 脚本契约并运行 validate / compile；以及在 Vite Web 开发模式下通过 pixifact runtime 读取运行中游戏的 PixiJS 节点、业务状态和日志，发送标准输入并验证行为。适用于 UI、HUD、menu、轻量 Scene、交互逻辑、运行时验证和诊断任务。
+description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文件、维护同名 Scene 脚本契约、运行 validate / compile 并截取任意 Scene 的静态预览；读取 Editor 当前 Scene 和 selection、确认修改同步并截图；以及在 Vite Web 开发模式下通过 pixifact runtime 读取运行中游戏的 PixiJS 节点、业务状态和日志，发送标准输入并验证行为。适用于 UI、HUD、menu、轻量 Scene、Editor 协作、交互逻辑、视觉检查、运行时验证和诊断任务。
 ---
 
 # Pixifact
@@ -9,7 +9,7 @@ description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文�
 
 ## Scene 工作流
 
-处理 Scene、UI、HUD、menu、layout 或视觉资产任务时，优先编辑项目相对 `.scene` 源文件。
+处理 Scene、UI、HUD、menu、layout 或视觉资产任务时，优先编辑项目相对 `.scene` 源文件。用户指向 Editor 当前 Scene 或选中节点时，先按下面的「Editor 协作工作流」确定目标。
 
 1. 读取 `package.json`、`pixifact.project.json` 和目标 `.scene` / `.ts` 文件。
 2. 开始任何非纯查阅的 Scene 改动前，按 `references/scene-authoring-decisions.md` 做短决策；新建或大改 Scene 时先读全文。
@@ -24,7 +24,11 @@ description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文�
    ```bash
    pixifact scene inspect --scene src/scenes/MainMenu.scene
    ```
-8. 直接编辑 `.scene`，必要时同步同名 `.ts` 脚本契约。
+8. 新建空 Scene 文件对时执行：
+   ```bash
+   pixifact scene create src/scenes/MainMenu.scene
+   ```
+   命令按路径 basename 创建同名 `.scene` 与 `.ts`；随后直接编辑 `.scene`，必要时同步脚本契约。
 9. 校验被编辑的 Scene：
    ```bash
    pixifact scene validate --scene src/scenes/MainMenu.scene
@@ -33,21 +37,49 @@ description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文�
    ```bash
    pixifact scene validate --all
    ```
-10. 校验通过后编译：
+10. 视觉任务默认在校验通过后直接截取指定 Scene，Editor 未启动时也可使用：
+   ```bash
+   pixifact scene screenshot --scene src/scenes/MainMenu.scene --output /tmp/main-menu.png
+   ```
+   命令从磁盘读取目标 `.scene`、配对脚本接口和项目资源，不需要启动 Editor 或游戏，也不切换已打开的 Editor Scene。查看 PNG 后继续调整 `.scene`，直到静态画面符合目标；此命令需要本机 Google Chrome，不执行游戏脚本。游戏运行状态用 `runtime screenshot` 验证。
+11. 校验通过后编译：
    ```bash
    pixifact compile-scenes
    ```
-11. 运行项目最小相关检查，通常是：
+12. 运行项目最小相关检查，通常是：
    ```bash
    bun run build
    ```
-12. 改动影响微信或抖音目标时，读取项目对应 mode 的 env 文件，再运行该 mode 的校验与构建。例如微信 mode 为 `wechat`：
+13. 改动影响微信或抖音目标时，读取项目对应 mode 的 env 文件，再运行该 mode 的校验与构建。例如微信 mode 为 `wechat`：
    ```bash
    pixifact validate --mode wechat
    pixifact build --mode wechat
    ```
 
 默认项目根是当前工作目录；不在项目根运行时再加 `--project-root <path>`。项目自己的 `bun run build`、`bun run dev` 等命令只作为后续检查或预览入口。
+
+## UI 最佳实践
+
+- 九宫格 UI 素材推荐每张 PNG 对应一个 `.scene` / `.ts` 文件对，在 Scene 内集中设置 `NineImage` 的图片路径和四边切片参数；按钮、面板等调用方直接引用该 Scene，只设置位置和盒子尺寸。封装、引用和换图示例见 [NineImage](references/scene-objects.md#nineimage)。
+- `HBoxContainer`、`VBoxContainer`、`GridContainer` 会接管直接子节点的 `x/y`；横排的 `y`、竖排的 `x` 也会被对齐结果覆盖。需要单独微调时，让一个明确尺寸的 `Group` 参与排列，再调整其内部节点。示例和占位尺寸规则见 [排列容器中的单独偏移](references/scene-hierarchy-patterns.md#排列容器中的单独偏移)。
+
+## Editor 协作工作流
+
+静态视觉检查沿用上面的 `scene screenshot` 流程。用户需要打开 Editor 浏览、选择或人工微调时，在项目根目录运行 `pixifact editor`；已运行时复用。用户指向已打开 Editor 的当前 Scene、选中节点或当前画面时：
+
+1. 修改前读取只读上下文：
+   ```bash
+   pixifact editor context
+   ```
+   核对 `projectRoot`，用 `scene.path` 确定活动 Scene，读取 `scene.revision`、`scene.syncState`、`selection` 和 `openScenes`。`selection.kind="scene"` 表示 Scene 根；`kind="node"` 时用返回的 `locator` 和节点 `id` 定位源码，不凭名称猜目标。需要节点详情时使用 `pixifact node inspect --scene <scene.path> --node <locator>`；层级变化后重新获取 locator。
+2. 检查目标文件的同步状态。活动 Scene 未同步时 `editor context` 会拒绝返回上下文；成功返回也不代表其他标签已同步，编辑其他已打开 Scene 前检查 `openScenes` 中对应路径的 `syncState`。`saving` 或 context 正在更新时等待后重读；`unsaved` 或 `conflict` 时先让用户保存草稿或解决冲突，再重新读取 context 和磁盘源文件；`error` 时结合 CLI 错误和 Editor 提示排查。保留用户未保存内容，不擅自覆盖或放弃草稿。没有活动 Editor 或 Scene 时，已知目标路径就直接走 Scene 工作流；任务依赖当前选择且目标不明确时，先请用户明确目标。
+3. 按 Scene 工作流直接编辑目标 `.scene` 和必要的同名 `.ts`，运行 validate、compile 和项目最小相关检查。`editor context` 不提供修改入口。
+4. 外部改动会自动刷新已同步的标签；有未保存修改的标签会保留草稿，保存时可能出现版本冲突。改完后再次运行 `pixifact editor context`，确认活动 `scene.path` 仍是目标且 `scene.syncState="synced"`；成功返回表示该 context 的 revision 与当前磁盘文件一致。若仍在更新，等待后重读；若用户已切换 Scene，不能据此宣称目标 Scene 的预览已确认。
+5. 需要检查当前 Editor 画面时，确认目标 Scene 已同步且 `scene.previewState="ready"`，再截图并查看 PNG：
+   ```bash
+   pixifact editor screenshot --output /tmp/editor-scene.png
+   ```
+   核对截图返回的 Scene 路径和 revision，避免把切换后的其他 Scene 当成目标。截图使用 Scene 设计尺寸，不包含 Editor UI 或选择框，不受画布 zoom / pan 影响，也不执行项目脚本。检查指定 Scene 的磁盘版本时用 `scene screenshot --scene <path>`；检查游戏运行后的状态时用 `runtime screenshot`。
 
 ## 运行时验证工作流
 
@@ -56,9 +88,9 @@ description: 用于下游 Pixifact 游戏项目：编辑项目相对 .scene 文�
 1. 读取项目 `package.json` 和 Runtime 接入代码，使用项目已有开发命令启动游戏；不要猜启动命令。
 2. 运行 `pixifact runtime list` 发现当前页面；多个页面时为后续命令显式传 `--runtime <runtime-id>`。
 3. 操作前读取 `runtime state` 和 `runtime logs`，记住日志返回的 `latestSeq`。
-4. 用 `runtime tree --output .pixifact/runtime/tree.json` 保存现场节点树，在 JSON 文件中搜索当前 PixiJS `uid`；需要 bounds 或详细字段时再查询 `runtime node <uid>`。
+4. 用 `runtime tree --output .pixifact/runtime/tree.json` 保存现场节点树；编译节点的 `source.scenePath` / `source.locator` 指向 `.scene`，子 Scene 实例的 `instanceSource` 指向父 Scene 中的放置位置。需要 bounds 或详细字段时再查询 `runtime node <uid>`。
 5. 通过 renderer 坐标或键盘发送 `runtime input`；不要直接调用节点方法或修改运行时状态。
-6. 操作后重新查询 `state`、`tree` 或 `node`，并用 `runtime logs --after <latestSeq>` 验证结果。
+6. 操作后重新查询 `state`、`tree` 或 `node`，并用 `runtime logs --after <latestSeq>` 验证结果；涉及画面变化时在操作前后分别截图比较。
 
 不要缓存 `runtime-id` 或 PixiJS `uid`。输入命令返回 `dispatched: true` 只表示事件已分发，不代表行为成功。Runtime 信息足够回答问题时不依赖浏览器工具；需要判断像素、构图或动画观感时仍使用项目已有视觉检查方式。
 

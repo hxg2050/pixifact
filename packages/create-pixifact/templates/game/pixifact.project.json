@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "name": "Pixifact Game Starter",
+  "resolution": { "width": 1080, "height": 1920 },
+  "viewport": { "mode": "fixedWidth" },
+  "scenes": {
+    "mainMenu": "src/screens/MainMenu.scene",
+    "play": "src/screens/PlayScreen.scene",
+    "result": "src/screens/ResultScreen.scene"
+  }
+}

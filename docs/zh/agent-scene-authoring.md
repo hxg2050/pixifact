@@ -72,6 +72,8 @@ Pixifact 不决定何时 commit 或开 PR。它的责任是让 `.scene` 编辑�
 
 ## Scene 脚本契约
 
+Agent 可在 `<Scene>` 根标签写 `default.<prop>="值"` 或 `default.<prop>.<field>="值"`，为脚本中已有的公开 Prop 设置 `.scene` 默认值，不改动脚本声明。实例显式传值优先，其次是 `.scene` 默认值，最后才是脚本 `@prop` 默认值；结构化字段逐个合并。根和普通 Pixi 节点可用 `on:pointertap="actionName"` 等 `on:` 属性绑定当前 Scene action，子 Scene 实例的 `@eventName` 保持公开事件含义。可写事件名见 [Scene Objects](./scene-objects.md)。
+
 Scene 脚本暴露父 `.scene`、Compiler 和 Editor Inspector 使用的公开契约。Primitive Prop 的类型从 TypeScript property type 推断，默认值写在 `@prop` 上：
 
 ```ts
@@ -298,13 +300,21 @@ pixifact scene validate --all
 
 默认项目根目录是当前工作目录；不在项目根目录运行时再加 `--project-root <path>`。`node inspect` 只在已有 locator 时作为辅助入口使用。file mode 不提供 `scene get`，查看 Scene 使用 `scene inspect`。旧 `live ...` 命令已经删除。
 
+需要检查任意 Scene 的静态视觉结果时，在校验后运行：
+
+```bash
+pixifact scene screenshot --scene src/scenes/Button.scene --output /tmp/button.png
+```
+
+命令从磁盘读取目标 `.scene`、配对脚本接口和项目资源，使用 Authoring Preview 输出设计尺寸 PNG；不需要活动 Editor，也不切换人当前打开的 Scene。本机需安装 Google Chrome。它不执行项目脚本；游戏运行后的动态状态应使用 `runtime screenshot`。截图失败时不创建 PNG。
+
 Live mutation commands 已从外部 CLI surface 移除。对 Agent 暴露的修改路径是直接编辑 `.scene` source，然后执行 validation。
 
 ## Editor Context 方向
 
 Editor 可以通过暴露当前 project root、打开的 scene path、selection、preview context、最近一次外部 refresh 或 validation result，辅助外部 Agent 使用直接 `.scene` 工作流。它不是 AI 工作的计划或编排入口。
 
-`pixifact editor context` 是可选的只读 context source，返回当前项目、打开的 Scene、revision、同步状态和 selection。它不返回 mutation action，也不是隐藏的 apply channel。旧 `live ...` 命令和固定端口 bridge 已删除。
+`pixifact editor context` 是可选的只读 context source，返回当前项目、活动 Scene、revision、同步状态、selection，以及全部打开标签的路径和同步状态。活动 Scene 未同步时该命令仍拒绝返回 context。它不返回 mutation action，也不是隐藏的 apply channel。旧 `live ...` 命令和固定端口 bridge 已删除。
 
 `pixifact editor screenshot --output <png-path>` 是另一条可选的只读入口。它要求活动 Editor 的当前 Scene 已同步且 Authoring Preview ready，并以 Scene 设计尺寸输出不含 Editor UI 的 PNG；画布 zoom / pan 不影响结果，项目 TypeScript 和 runtime 不会执行。
 

@@ -20,7 +20,7 @@ The project design resolution comes from `pixifact.project.json`:
 ```json
 {
   "version": 1,
-  "name": "adventure-ui-demo",
+  "name": "my-game",
   "resolution": {
     "width": 750,
     "height": 1334
@@ -183,6 +183,10 @@ Horizontal Stretch writes `left/right` and clears same-axis `x/horizontal/width`
 
 Scene View:
 
+- The canvas toolbar offers Pan Canvas, Move Node, and Resize; Resize is selected by default.
+- Pan Canvas uses left-button dragging without editing nodes. Space, middle-button, or right-button dragging pans in any tool. Right-button dragging also works with a two-finger trackpad press configured as a secondary click; the wheel still zooms.
+- Move Node lets you select and drag the selected node without resize handles. A red X arrow, green Y arrow, and center square appear at the selected node's transform origin. Each arrow constrains movement to its axis; the square moves freely. The gizmo stays the same screen size as the canvas zoom changes.
+- Resize retains both selected-node dragging and all eight resize handles.
 - Selecting a node does not recalculate or break layout.
 - Moving a layout node updates the corresponding layout properties.
 - Resizing a layout node updates size or margins according to the current horizontal / vertical mode.
@@ -229,6 +233,36 @@ Inspector:
 - Instances declared in a compiled Scene automatically activate wheel, pointer, elasticity, and inertia after parts and slots are ready and before `onMounted()`.
 - Editor Authoring Preview does not activate this behavior. It displays the same static visual state, but interaction events do not mutate the preview.
 - Adding a directly constructed `new ScrollContainer()` to a regular Pixi container does not automatically enable input behavior; declare interactive scroll nodes in `.scene`.
+
+### Individual offsets inside layout containers
+
+`HBoxContainer`, `VBoxContainer`, and `GridContainer` manage both coordinates of their direct children. A horizontal row distributes `x` and sets `y` through `alignY`; a vertical column distributes `y` and sets `x` through `alignX`; a grid derives `x/y` from cell position and alignment. A horizontal child's `y` or a vertical child's `x` is not a free offset: the next layout pass overwrites it. Frame layout constraints on direct children cannot override the arrangement either.
+
+Use the parent's `alignY` / `alignX` for group alignment and `gap` / `justify` for spacing and distribution. To adjust one element, place an explicitly sized wrapper `Group` in the layout and move its inner node.
+
+Move only the first element down by `8` in a horizontal row:
+
+```xml
+<HBoxContainer id="buttonRow" width="280" height="80" gap="16" alignY="center">
+  <Group id="firstSlot" width="120" height="64">
+    <Label id="firstLabel" y="8" width="120" height="48" text="Down 8" fontSize="24" />
+  </Group>
+  <Label id="secondLabel" width="120" height="64" text="Aligned" fontSize="24" />
+</HBoxContainer>
+```
+
+Move only the first element right by `8` in a vertical column:
+
+```xml
+<VBoxContainer id="buttonColumn" width="180" height="160" gap="16" alignX="center">
+  <Group id="firstSlot" width="120" height="64">
+    <Label id="firstLabel" x="8" width="104" height="64" text="Right 8" fontSize="24" />
+  </Group>
+  <Label id="secondLabel" width="120" height="64" text="Aligned" fontSize="24" />
+</VBoxContainer>
+```
+
+The layout measures the outer `Group.width` / `height`; an inner offset does not enlarge that space. Increase the wrapper dimensions explicitly when needed, and check for overlap or clipping by a scroll area. Same-axis frame layout constraints on an inner node still override its `x/y`.
 
 ## Drawing And Image Nodes
 

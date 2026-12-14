@@ -1,0 +1,26 @@
+{
+  "name": "pixifact-three-demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pixifact dev --mode web",
+    "build:web": "pixifact build --mode web",
+    "build:wechat": "pixifact build --mode wechat",
+    "build:douyin": "pixifact build --mode douyin"
+  },
+  "dependencies": {
+    "@pixifact/three": "workspace:*",
+    "@pixifact/platform-wechat": "workspace:*",
+    "@pixifact/platform-douyin": "workspace:*",
+    "pixifact": "workspace:*",
+    "pixi.js": "8.22.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "pixifact-cli": "workspace:*",
+    "typescript": "7.1.0-beta",
+    "vite": "^8.3.6"
+  }
+}

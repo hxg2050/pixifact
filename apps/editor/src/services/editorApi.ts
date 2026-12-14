@@ -2,7 +2,7 @@ import type { ProjectFileTreeNode, ProjectFileKind } from './projectFileTree';
 import type { SceneScriptInterface } from 'pixifact/compiler';
 import type { EditorSelectionContext } from './editorContext';
 
-const editorSessionProtocolVersion = 3;
+const editorSessionProtocolVersion = 4;
 
 export interface EditorProjectFile {
     kind: 'image' | 'scene' | 'script' | 'file';
@@ -17,6 +17,14 @@ export interface EditorProject {
     scenes: string[];
 }
 
+export interface EditorUiState {
+    assetTreeExpandedDirectories?: string[];
+    autoSave: boolean;
+    theme: 'system' | 'light' | 'dark';
+    openScenePaths?: string[];
+    activeScenePath?: string;
+}
+
 export interface EditorSceneFile {
     path: string;
     source: string;
@@ -28,9 +36,10 @@ export interface EditorBrowserContext {
         path: string;
         previewState: 'loading' | 'ready' | 'error';
         revision: string;
-        syncState: 'synced' | 'saving' | 'conflict' | 'error';
+        syncState: 'synced' | 'unsaved' | 'saving' | 'conflict' | 'error';
     };
     selection: EditorSelectionContext;
+    openScenes: Array<{ path: string; syncState: EditorBrowserContext['scene']['syncState'] }>;
 }
 
 export interface EditorSessionResumeState {
@@ -48,6 +57,7 @@ export interface EditorSessionState {
 export interface EditorSessionConnection {
     initialState: EditorSessionState;
     close(): void;
+    clearContext(): void;
     publishContext(context: EditorBrowserContext): void;
     requestTakeover(): void;
 }
@@ -77,9 +87,23 @@ async function checkedResponse(response: Response) {
     throw new EditorApiError(response.status, body.error ?? `Editor request failed with ${response.status}.`);
 }
 
-export async function readEditorProject() {
-    const response = await checkedResponse(await fetch('/api/project'));
+export async function readEditorProject(options: { refresh?: boolean } = {}) {
+    const response = await checkedResponse(await fetch(options.refresh ? '/api/project?refresh=1' : '/api/project'));
     return response.json() as Promise<EditorProject>;
+}
+
+export async function readEditorUiState() {
+    const response = await checkedResponse(await fetch('/api/editor-ui-state'));
+    return response.json() as Promise<EditorUiState>;
+}
+
+export async function writeEditorUiState(state: EditorUiState) {
+    const response = await checkedResponse(await fetch('/api/editor-ui-state', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(state),
+    }));
+    return response.json() as Promise<EditorUiState>;
 }
 
 export async function readEditorScene(path: string) {
@@ -101,8 +125,16 @@ export async function writeEditorScene(path: string, source: string, expectedVer
     return response.json() as Promise<{ path: string; version: string }>;
 }
 
+export function editorProjectFileUrl(path: string, version?: string) {
+    return `/api/file?path=${encodeURIComponent(path)}${version === undefined ? '' : `&v=${encodeURIComponent(version)}`}`;
+}
+
 export async function readEditorProjectFile(path: string) {
-    return checkedResponse(await fetch(`/api/file?path=${encodeURIComponent(path)}`));
+    return checkedResponse(await fetch(editorProjectFileUrl(path)));
+}
+
+export async function openEditorProjectFile(path: string) {
+    await checkedResponse(await fetch(`/api/open-file?path=${encodeURIComponent(path)}`, { method: 'POST' }));
 }
 
 export function connectEditorSession(
@@ -120,6 +152,13 @@ export function connectEditorSession(
         const connection = (initialState: EditorSessionState): EditorSessionConnection => ({
             initialState,
             close: () => socket.close(),
+            clearContext() {
+                if (!active || socket.readyState !== WebSocket.OPEN) return;
+                socket.send(JSON.stringify({
+                    type: 'editorContextCleared',
+                    protocolVersion: editorSessionProtocolVersion,
+                }));
+            },
             publishContext(context) {
                 if (!active || socket.readyState !== WebSocket.OPEN) return;
                 socket.send(JSON.stringify({

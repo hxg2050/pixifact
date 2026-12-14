@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Bounds, Container, Sprite, Text, Texture, type Application } from 'pixi.js';
+import { Bounds, Container, RenderTexture, Sprite, Text, Texture, type Application } from 'pixi.js';
 import {
     createPixifactRuntimeClient,
     type PixifactRuntimeHotContext,
@@ -35,7 +35,13 @@ function createConsole() {
     } as unknown as Console;
 }
 
-function createApplication(stage = new Container()) {
+function createApplication(
+    stage = new Container(),
+    renderer = {
+        background: { colorRgba: [0.03, 0.04, 0.05, 1] },
+        extract: { base64: vi.fn(async () => 'data:image/png;base64,iVBORw0KGgo=') },
+    },
+) {
     const canvas = document.createElement('canvas');
     Object.defineProperty(canvas, 'getBoundingClientRect', {
         value: () => ({
@@ -54,6 +60,7 @@ function createApplication(stage = new Container()) {
         stage,
         canvas,
         screen: { width: 750, height: 1334 },
+        renderer,
     } as unknown as Application;
 }
 
@@ -82,7 +89,8 @@ function createClient() {
 }
 
 describe('Pixifact Runtime client', () => {
-    it('reuses the injected client when the runtime-dev module is evaluated again', async () => {
+    it.each([true, false])('reuses the injected client across HMR with secure context %s', async (secureContext) => {
+        if (!secureContext) vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
         const runtimeHotKey = Symbol.for('pixifact.runtime.hot');
         const runtimeClientKey = Symbol.for('pixifact.runtime.client');
         const runtimeGlobal = globalThis as { [key: symbol]: unknown };
@@ -109,6 +117,7 @@ describe('Pixifact Runtime client', () => {
             delete runtimeGlobal[runtimeClientKey];
             delete runtimeGlobal[runtimeHotKey];
             vi.resetModules();
+            vi.unstubAllGlobals();
         }
     });
 
@@ -168,6 +177,35 @@ describe('Pixifact Runtime client', () => {
         expect(dynamic.root.children[0].children).toEqual([
             expect.objectContaining({ uid: second.uid, childIndex: 0 }),
         ]);
+    });
+
+    it('reports compiler Scene sources without adding a second runtime tree', async () => {
+        const stage = new Container();
+        const sceneRoot = new Container();
+        const visual = new Container({ label: 'icon' });
+        sceneRoot.addChild(visual);
+        stage.addChild(sceneRoot);
+        Reflect.set(sceneRoot, Symbol.for('pixifact.scene.source'), {
+            scenePath: 'src/scenes/Icon.scene', locator: null,
+        });
+        Reflect.set(sceneRoot, Symbol.for('pixifact.scene.instanceSource'), {
+            scenePath: 'src/scenes/Main.scene', locator: '0:icon',
+        });
+        Reflect.set(visual, Symbol.for('pixifact.scene.source'), {
+            scenePath: 'src/scenes/Icon.scene', locator: '0:iconImage',
+        });
+        const { client } = createClient();
+        client.register(createApplication(stage));
+
+        const tree = await client.handleRequest({ type: 'tree' });
+        expect(tree.root.children[0]).toMatchObject({
+            source: { scenePath: 'src/scenes/Icon.scene', locator: null },
+            instanceSource: { scenePath: 'src/scenes/Main.scene', locator: '0:icon' },
+            children: [{ source: { scenePath: 'src/scenes/Icon.scene', locator: '0:iconImage' } }],
+        });
+        expect((await client.handleRequest({ type: 'node', uid: visual.uid })).node).toMatchObject({
+            source: { scenePath: 'src/scenes/Icon.scene', locator: '0:iconImage' },
+        });
     });
 
     it('returns detailed current node fields and supported type-specific data by Pixi uid', async () => {
@@ -283,6 +321,58 @@ describe('Pixifact Runtime client', () => {
             available: false,
             state: null,
         });
+    });
+
+    it('captures the viewport-transformed Pixi stage at logical screen size', async () => {
+        const stage = new Container({ label: 'stage' });
+        stage.position.set(10, 20);
+        stage.scale.set(1.5);
+        stage.updateLocalTransform();
+        const render = vi.fn();
+        const base64 = vi.fn(async (target: RenderTexture) => {
+            expect(target).toBeInstanceOf(RenderTexture);
+            expect(target.width).toBe(750);
+            expect(target.height).toBe(1334);
+            expect(target.source.resolution).toBe(1);
+            return 'data:image/png;base64,iVBORw0KGgo=';
+        });
+        const { client } = createClient();
+        client.register(createApplication(stage, {
+            background: { colorRgba: [0.03, 0.04, 0.05, 1] },
+            render,
+            extract: { base64 },
+        }));
+
+        await expect(client.handleRequest({ type: 'screenshot' })).resolves.toEqual({
+            runtimeId: 'runtime-test',
+            width: 750,
+            height: 1334,
+            dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        });
+        expect(base64).toHaveBeenCalledTimes(1);
+        expect(render).toHaveBeenCalledWith({
+            container: stage,
+            transform: stage.localTransform,
+            target: expect.any(RenderTexture),
+            clearColor: [0.03, 0.04, 0.05, 1],
+        });
+    });
+
+    it('captures a registered composite frame without redrawing only the Pixi stage', async () => {
+        const { client } = createClient();
+        const captureScreenshot = vi.fn(async () => ({
+            width: 750,
+            height: 1334,
+            dataUrl: 'data:image/png;base64,iVBORw0KGgo=composite',
+        }));
+        client.register(createApplication(), { captureScreenshot });
+        await expect(client.handleRequest({ type: 'screenshot' })).resolves.toEqual({
+            runtimeId: 'runtime-test',
+            width: 750,
+            height: 1334,
+            dataUrl: 'data:image/png;base64,iVBORw0KGgo=composite',
+        });
+        expect(captureScreenshot).toHaveBeenCalledOnce();
     });
 
     it('returns a structured HMR failure when getState cannot produce JSON', async () => {

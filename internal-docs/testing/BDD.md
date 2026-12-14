@@ -15,7 +15,7 @@ Scenario: User builds one source entry for Web, WeChat, and Douyin
   When the user runs "pixifact build --mode <mode>"
   Then Vite builds only the selected platform
   And Web emits a normal HTML application
-  And WeChat and Douyin each emit one IIFE "game.js" without HTML
+  And without codePackages WeChat and Douyin each emit one IIFE "game.js" without HTML
   And the production bundle contains no code from an unselected platform
 ```
 
@@ -33,6 +33,25 @@ Scenario: User selects a platform with an arbitrary Vite mode
   But no --target flag, project JSON define, or Pixifact global macro is used
 ```
 
+### BDD-BUILD-003 标准动态导入加载代码分包
+
+Feature: Lazy code subpackages
+
+```gherkin
+Scenario: User dynamically imports a configured code package
+  Given vite.config.ts declares codePackages entries in pixifact()
+  And the shared main entry imports generated Scenes and the platform Application
+  When the shared application calls import() for a configured entry
+  Then a Mini Game downloads and loads the native subpackage before executing its modules
+  And concurrent imports share the download and the module instance
+  And a failed download rejects the import and can be retried
+  And shared dependencies remain a single instance in the main package
+  And code and resources with the same package name share one native declaration
+  And Web uses Vite native dynamic imports without Mini Game APIs
+  But the main package cannot eagerly import a code subpackage
+  And one subpackage cannot directly import another subpackage's code
+```
+
 ### BDD-ASSETS-001 资源加载复用 PixiJS Assets
 
 Feature: Target-aware Pixi Assets manifest
@@ -45,6 +64,30 @@ Scenario: User initializes and loads project resources
   And the user controls when to call Assets.init, Assets.load, and Assets.loadBundle
   And local mini-game packs load their native subpackage before the first asset fetch
   And remote packs resolve to HTTPS without being emitted into a local build
+```
+
+## 0.1 Optional Three.js
+
+### BDD-THREE-001 可选 3D 插件与跨平台构建
+
+```gherkin
+Scenario: A game attaches a Three world below Pixifact UI
+  Given a WebGL2 Application and the optional @pixifact/three package
+  When the game creates a Three layer and advances the Application ticker
+  Then Three and Pixi render once on the same context with UI preserved
+  And interactive UI owns gestures that start on it
+  And world gestures work with native OrbitControls and Raycaster
+  And resize, pause/resume, detach, and resource ownership follow the Application lifecycle
+  And Runtime screenshots include the full 3D and UI frame
+
+Scenario: The game builds through the existing Vite platform modes
+  Given Three is imported only inside the configured game code package
+  When Web, WeChat, or Douyin is built
+  Then Three stays inside the lazy game package on Mini Games
+  And native CommonJS output can load ordinary glTF, buffers, external and embedded images
+  And temporary embedded-image files are removed after decoding
+  And Web retains native Three loaders
+  And a 2D project does not include Three
 ```
 
 ## 1. Agent Authoring
@@ -304,10 +347,19 @@ Feature: Project asset browsing
 
 ```gherkin
 Scenario: User opens a source asset
-  Given a project contains images, audio, scripts, and data files
-  When the user double-clicks a concrete asset
+  Given the asset panel displays a project image
+  When the user double-clicks that image
   Then Pixifact delegates to the system default application
   And Pixifact does not edit the asset bytes
+  And the current Scene and selection remain unchanged
+  And a single click still previews the image inside the Editor
+  But double-clicking a Scene opens it in the Editor
+
+Scenario: The source asset cannot be opened
+  Given an image was deleted externally or its system default application fails to launch
+  When the user double-clicks that image
+  Then the Editor displays the opening failure
+  And the current Scene document remains unchanged
 
 Scenario: User browses supported assets by project directory
   Given the project index contains Scenes, images, scripts, and data files in nested directories
@@ -318,6 +370,15 @@ Scenario: User browses supported assets by project directory
   And image leaves show a compact preview without changing the tree row layout
   And the current Scene remains selected
   But folders and unsupported files cannot be dragged or edited
+
+Scenario: User restores the asset directory expansion state
+  Given the project has no saved asset tree preference
+  When the user opens the asset panel
+  Then all directories are collapsed except the ancestors of the current Scene
+  When the user changes which directories are expanded
+  Then the Editor saves that local UI preference outside the project asset index and source control
+  When the user starts the Editor for the same project again
+  Then the same directory expansion state is restored exactly
 
 Scenario: User adds an indexed asset to the current Scene
   Given the project asset index contains an image or another Scene
@@ -342,7 +403,7 @@ Scenario: User assigns an indexed image to an Inspector resource field
   But Scene assets, bound fields, and ordinary string fields are not accepted
 ```
 
-TDD 入口：`tests/editor-vue-ui.test.ts`、`tests/project-file-tree.test.ts`、`tests/editor-server.test.ts`；系统程序调用仍需补自动化覆盖。
+TDD 入口：`tests/editor-vue-ui.test.ts`、`tests/project-file-tree.test.ts`、`tests/editor-server.test.ts`；真实系统默认程序打开以本机浏览器验收补充。
 
 ### BDD-EDITOR-004 Pinia 不保存项目数据
 
@@ -409,8 +470,21 @@ Scenario: User adds or removes an optional frame layout constraint
   And an unset layout field is empty rather than displaying a numeric default
   When the user enters a layout value
   Then the authoring preview updates immediately and the value is saved to the .scene file
-  When the user resets that field
+  When the user clears that field or unchecks its constraint
   Then the layout property is removed from the .scene file and the field becomes empty again
+
+Scenario: User edits frame constraints through the Inspector diagram
+  Given one or more nodes are selected with a ready parent-container preview
+  When the user checks an edge or center constraint in the diagram
+  Then its distance is calculated from current preview geometry
+  And unchecking the last constraint on an axis preserves its position
+  And releasing a stretched edge preserves its current size
+  When the user clicks a quick constraint icon
+  Then the target constraints use zero and other same-axis constraints are removed
+  And the other axis and binding values are unchanged
+  And one Undo restores the complete previous state for all selected nodes
+  And an axis containing a binding cannot be changed through the diagram controls
+  And a center offset overridden by edge constraints is marked inactive
 
 Scenario: Inspector groups related fields without changing their behavior
   Given a node with transform, layout, display, and node-specific properties is selected
@@ -428,6 +502,17 @@ Scenario: User commits a color without corrupting its draft value
   And the Inspector continues to display the color as #rrggbb
   And change followed by blur produces one Scene Command
   And one Undo restores the previous color
+
+Scenario: User renames a Scene node ID
+  Given a Scene node is selected in the Editor
+  When the user changes its ID in the Inspector Node section
+  And the input loses focus or the user presses Enter
+  Then one setNodeId Scene Command is committed and the .scene file is saved
+  And the hierarchy, Inspector, and authoring preview follow the node's new locator
+  And Undo and Redo restore the old and new IDs respectively
+  But an empty or duplicate ID is rejected and the previous ID remains
+  And the ID input has a red error border with the rejection reason
+  And the paired TypeScript @part contract is not edited automatically
 ```
 
 TDD 入口：`tests/editor-scene-document.test.ts`、`tests/editor-vue-ui.test.ts`。
@@ -626,9 +711,26 @@ Scenario: Agent changes a referenced Scene or paired script
 Scenario: Agent replaces an indexed image
   Given the open Scene references a project image
   When an external Agent replaces that image file
-  Then the project index is read from disk again
+  Then the project service updates its index if file membership changed
   And the authoring preview reads the new image bytes through the project service
   And the Pixi Application, Canvas, zoom, and pan remain unchanged
+
+Scenario: User switches between previously opened Scenes
+  Given the Editor has multiple Scene tabs and an unrelated Scene with large images
+  When the user switches the active Scene
+  Then the preview reads only that Scene's recursive Scene and slot dependencies
+  And it loads only the images referenced by those dependencies
+  And unchanged templates, script contracts, and decoded textures are reused on later switches
+  And restoring tabs builds only the active Scene
+
+Scenario: User switches again while a preview image is loading
+  Given a preview is waiting for a shared image load
+  When another Scene becomes active
+  Then the obsolete preview stops waiting and does not publish a ready state
+  And another preview may continue using the shared request
+  And loading or construction failure releases the preview's resource references
+  And idle textures are evicted in least recently used order above the 64 MiB budget
+  And changed textures unload after their last active user releases them
 ```
 
 TDD 入口：`tests/editor-external-sync.test.ts`、`tests/editor-scene-document.test.ts` 与浏览器验收。
@@ -676,6 +778,46 @@ Scenario: Editable controls retain their native keyboard behavior
 ```
 
 TDD 入口：`tests/editor-vue-ui.test.ts`、Editor 浏览器验收。
+
+### BDD-EDITOR-016 标签右键批量关闭
+
+Feature: Scene tab context menu
+
+```gherkin
+Scenario: User closes a range relative to a background tab
+  Given several Scene tabs are open
+  When the user right-clicks a background tab
+  Then the active Scene stays unchanged
+  And the menu offers close current, other, left and right tabs
+  And empty ranges and ranges containing a saving tab are disabled
+  When the user chooses a close action
+  Then only the chosen range is closed and the remaining tab order is persisted
+
+Scenario: Batch close encounters unsaved changes
+  Given a close range contains unsaved Scene tabs
+  When the user starts closing the range
+  Then each unsaved tab offers save, discard and cancel in tab order
+  And cancel, Escape, a failed save or a conflict stops the remaining closes
+  And all not-yet-closed drafts remain available
+
+Scenario: Many tabs overflow the tab bar
+  Given the open tabs exceed the available width
+  Then a thin themed horizontal scrollbar allows browsing them without covering their text
+  And Escape dismisses the context menu without clearing the Scene selection
+
+Scenario: User reorders Scene tabs by dragging their titles
+  Given several Scene tabs are open with an unsaved draft
+  When the user drags a tab title between other tabs
+  Then an insertion indicator shows its destination
+  And the bar scrolls horizontally when the pointer stays near either edge
+  When the user releases within the bar
+  Then the tab order is saved and restored when the Editor is reopened
+  And the active Scene, draft, undo history and canvas view are preserved
+  And close left and close right follow the new order
+  But Escape or releasing outside the bar leaves the order unchanged
+```
+
+TDD 入口：`tests/editor-vue-ui.test.ts` 与浏览器验收。
 
 ## 5. CLI
 
@@ -787,6 +929,34 @@ Scenario: Agent saves a large display tree for local JSON search
 ```
 
 TDD 入口：`tests/runtime-client.test.ts`、`tests/pixifact-cli.test.ts`。
+
+### BDD-RUNTIME-003A Agent captures the live PixiJS Canvas
+
+Feature: Runtime Canvas screenshot
+
+```gherkin
+Scenario: Agent saves the current PixiJS Canvas as PNG
+  Given a Vite Web game has registered one PixiJS Application
+  When the Agent runs "pixifact runtime screenshot --output <png-path>"
+  Then Pixifact captures the current app.stage with the app.screen logical dimensions
+  And returns a valid PNG with the renderer background color
+  And the PNG contains PixiJS Canvas rendering but no browser UI or HTML/CSS overlay
+  And stdout returns the runtime id, dimensions, byte count, and output path
+
+Scenario: Agent saves a screenshot to the default path
+  Given a Vite Web game has registered one PixiJS Application
+  When the Agent runs "pixifact runtime screenshot" from the project root
+  Then Pixifact writes the PNG to ".pixifact/runtime/frame.png"
+  And stdout returns that absolute output path
+
+Scenario: Runtime screenshot capture fails
+  Given the selected Runtime page is disconnected or returns invalid PNG data
+  When the Agent requests a Runtime screenshot
+  Then Pixifact returns a structured failure
+  And Pixifact does not create the output file
+```
+
+TDD 入口：`tests/runtime-client.test.ts`、`tests/runtime-session.test.ts`、`tests/pixifact-cli.test.ts`。
 
 ### BDD-RUNTIME-004 Agent reads explicit game state and logs
 

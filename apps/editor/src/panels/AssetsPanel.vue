@@ -6,7 +6,7 @@ import {
     FolderOpen,
     PanelsTopLeft,
 } from 'lucide-vue-next';
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { EditorSceneAsset } from '../document/sceneTree';
 import type { EditorProject, EditorProjectFile } from '../services/editorApi';
 
@@ -38,13 +38,25 @@ interface VisibleAssetNode {
     node: AssetTreeNode;
 }
 
-const props = defineProps<{ project?: EditorProject; currentScene?: string }>();
+const props = defineProps<{
+    currentScene?: string;
+    expandedDirectories?: readonly string[];
+    focusAsset?: { generation: number; path: string };
+    previewImage?: string;
+    project?: EditorProject;
+}>();
 const emit = defineEmits<{
     assetDragStart: [asset: EditorSceneAsset];
+    assetTreeExpansionChange: [directories: string[]];
+    openAsset: [path: string];
     openScene: [path: string];
+    previewImage: [path: string];
 }>();
-const collapsedDirectories = reactive(new Set<string>());
+const expandedDirectories = reactive(new Set<string>());
+const focusedAssetPath = ref<string>();
 const thumbnailGeneration = ref(0);
+const assetList = ref<HTMLElement>();
+let initializedProjectRoot: string | undefined;
 let pendingDrag: {
     asset: EditorSceneAsset;
     pointerId: number;
@@ -112,7 +124,7 @@ const visibleAssets = computed(() => {
     function visit(nodes: AssetTreeNode[], level: number) {
         for (const node of nodes) {
             result.push({ level, node });
-            if (node.type === 'directory' && !collapsedDirectories.has(node.path)) {
+            if (node.type === 'directory' && expandedDirectories.has(node.path)) {
                 visit(node.children, level + 1);
             }
         }
@@ -121,9 +133,47 @@ const visibleAssets = computed(() => {
     return result;
 });
 
+function sceneDirectoryPaths(scenePath: string) {
+    const segments = scenePath.split('/');
+    segments.pop();
+    return segments.map((_, index) => segments.slice(0, index + 1).join('/'));
+}
+
+function assetDirectoryPaths(assetPath: string) {
+    const segments = assetPath.split('/');
+    segments.pop();
+    return segments.map((_, index) => segments.slice(0, index + 1).join('/'));
+}
+
+async function focusAsset(path: string) {
+    focusedAssetPath.value = path;
+    for (const directory of assetDirectoryPaths(path)) {
+        expandedDirectories.add(directory);
+    }
+    emit('assetTreeExpansionChange', [...expandedDirectories].toSorted());
+    await nextTick();
+    const element = Array.from(assetList.value?.querySelectorAll<HTMLElement>('[data-asset-path]') ?? [])
+        .find((candidate) => candidate.dataset.assetPath === path);
+    element?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function initializeExpandedDirectories() {
+    const projectRoot = props.project?.root;
+    if (!projectRoot || initializedProjectRoot === projectRoot) return;
+    const persistedDirectories = props.expandedDirectories;
+    if (!persistedDirectories && !props.currentScene) return;
+    expandedDirectories.clear();
+    for (const path of persistedDirectories ?? sceneDirectoryPaths(props.currentScene!)) {
+        expandedDirectories.add(path);
+    }
+    initializedProjectRoot = projectRoot;
+}
+
 function toggleDirectory(path: string) {
-    if (collapsedDirectories.delete(path)) return;
-    collapsedDirectories.add(path);
+    if (!expandedDirectories.delete(path)) {
+        expandedDirectories.add(path);
+    }
+    emit('assetTreeExpansionChange', [...expandedDirectories].toSorted());
 }
 
 function imageThumbnailUrl(path: string) {
@@ -153,6 +203,12 @@ function detectAssetDrag(event: PointerEvent) {
     emit('assetDragStart', asset);
 }
 
+function previewImageOnPointerUp(event: PointerEvent, path: string) {
+    if (event.button === 0 && pendingDrag?.pointerId === event.pointerId) {
+        emit('previewImage', path);
+    }
+}
+
 function cancelPendingDrag() {
     window.removeEventListener('pointermove', detectAssetDrag);
     window.removeEventListener('pointerup', cancelPendingDrag);
@@ -160,12 +216,20 @@ function cancelPendingDrag() {
     pendingDrag = undefined;
 }
 
+watch(
+    [() => props.project?.root, () => props.currentScene, () => props.expandedDirectories],
+    initializeExpandedDirectories,
+    { immediate: true },
+);
+watch(() => props.focusAsset, (request) => {
+    if (request) void focusAsset(request.path);
+}, { immediate: true });
 watch(() => props.project, () => thumbnailGeneration.value += 1);
 onBeforeUnmount(cancelPendingDrag);
 </script>
 
 <template>
-  <div v-if="project" class="asset-list">
+  <div v-if="project" ref="assetList" class="asset-list">
     <div v-if="visibleAssets.length === 0" class="asset-empty">暂无 Scene 或图片</div>
     <template v-for="row in visibleAssets" :key="row.node.type + ':' + row.node.path">
       <button
@@ -173,13 +237,13 @@ onBeforeUnmount(cancelPendingDrag);
         class="asset-row asset-directory"
         :style="{ paddingLeft: `${8 + row.level * 16}px` }"
         :data-asset-directory="row.node.path"
-        :aria-expanded="!collapsedDirectories.has(row.node.path)"
+        :aria-expanded="expandedDirectories.has(row.node.path)"
         type="button"
         @click="toggleDirectory(row.node.path)"
       >
-        <ChevronRight v-if="collapsedDirectories.has(row.node.path)" :size="14" />
+        <ChevronRight v-if="!expandedDirectories.has(row.node.path)" :size="14" />
         <ChevronDown v-else :size="14" />
-        <Folder v-if="collapsedDirectories.has(row.node.path)" :size="15" />
+        <Folder v-if="!expandedDirectories.has(row.node.path)" :size="15" />
         <FolderOpen v-else :size="15" />
         <span>{{ row.node.name }}</span>
       </button>
@@ -189,6 +253,7 @@ onBeforeUnmount(cancelPendingDrag);
         :class="{
           'asset-draggable': row.node.path !== currentScene,
           selected: row.node.path === currentScene,
+          focused: row.node.path === focusedAssetPath,
         }"
         :style="{ paddingLeft: `${8 + row.level * 16}px` }"
         :data-asset-path="row.node.path"
@@ -203,14 +268,19 @@ onBeforeUnmount(cancelPendingDrag);
         <PanelsTopLeft :size="15" />
         <span>{{ row.node.name }}</span>
       </button>
-      <div
+      <button
         v-else
         class="asset-row asset-draggable"
+        :class="{ focused: row.node.path === focusedAssetPath, selected: row.node.path === previewImage }"
         :style="{ paddingLeft: `${8 + row.level * 16}px` }"
         :data-asset-path="row.node.path"
         data-asset-draggable="true"
         :title="row.node.path"
+        type="button"
         @pointerdown="prepareAssetDrag($event, { kind: 'image', path: row.node.path })"
+        @pointerup="previewImageOnPointerUp($event, row.node.path)"
+        @dblclick="emit('openAsset', row.node.path)"
+        @click="$event.detail === 0 && emit('previewImage', row.node.path)"
         @selectstart.prevent
       >
         <span class="asset-row-spacer" />
@@ -221,7 +291,7 @@ onBeforeUnmount(cancelPendingDrag);
           draggable="false"
         />
         <span>{{ row.node.name }}</span>
-      </div>
+      </button>
     </template>
   </div>
 </template>

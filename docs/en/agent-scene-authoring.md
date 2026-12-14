@@ -72,6 +72,8 @@ Pixifact does not decide when to commit or open a PR. Its responsibility is to m
 
 ## Scene Script Contracts
 
+Agents can set defaults for existing public Props on the `<Scene>` root with `default.<prop>="value"` or `default.<prop>.<field>="value"`, without changing the script. Explicit instance values take precedence, followed by `.scene` defaults and then script `@prop` defaults; structured values merge by field. The root and ordinary Pixi nodes can bind current Scene actions through native `on:pointertap="actionName"` attributes. Child Scene instance `@eventName` attributes retain their public event meaning. See [Scene Objects](./scene-objects.md) for supported event names.
+
 Scene scripts expose the public contract consumed by parent `.scene` files, the compiler, and the Editor Inspector. Primitive Prop types are inferred from TypeScript property declarations, while defaults are declared on `@prop`:
 
 ```ts
@@ -304,9 +306,11 @@ Live mutation commands have been removed from the external CLI surface. The supp
 
 The Editor can help external agents use the direct `.scene` workflow by exposing the current project root, opened scene path, selection, preview context, and latest external refresh or validation result. It is not the place where AI work is planned or orchestrated.
 
-`pixifact editor context` is an optional read-only context source. It returns the current project, opened Scene, revision, sync state, and selection. It exposes no mutation action and is not a hidden apply channel. The retired `live ...` commands and fixed-port bridge remain removed.
+`pixifact editor context` is an optional read-only context source. It returns the current project, active Scene, revision, sync state, selection, and the paths and sync states of all open Scene tabs. It still rejects context requests while the active Scene is unsynchronized. It exposes no mutation action and is not a hidden apply channel. The retired `live ...` commands and fixed-port bridge remain removed.
 
 `pixifact editor screenshot --output <png-path>` is another optional read-only entry. It requires the active Editor Scene to be synchronized and its Authoring Preview to be ready, then writes a design-size PNG without Editor UI. Canvas zoom and pan do not affect the result, and project TypeScript or runtime code is not executed.
+
+To capture any Scene without starting or changing the Editor, run `pixifact scene screenshot --scene src/scenes/Button.scene --output /tmp/button.png` after validating it. The command reads the `.scene`, paired script interface, and project assets from disk and renders the same static Authoring Preview at design size. Google Chrome must be installed locally. It does not execute project scripts or write a PNG on failure; use `runtime screenshot` for dynamic game state.
 
 ## Editor Direction
 

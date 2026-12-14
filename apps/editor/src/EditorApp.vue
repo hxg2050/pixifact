@@ -1,50 +1,116 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia';
-import { ArrowLeft, ArrowRight, Redo2, RefreshCw, Undo2 } from 'lucide-vue-next';
-import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui';
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Redo2, RefreshCw, Save, Settings2, Undo2, X } from 'lucide-vue-next';
+import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue';
 import {
     pairedSceneScriptPath,
+    parseSceneTemplate,
     resolveSceneReference,
     type SceneTemplateInterface,
+    type SceneTemplateValue,
 } from 'pixifact/compiler';
 import AssetsPanel from './panels/AssetsPanel.vue';
+import AssetPreviewPanel from './panels/AssetPreviewPanel.vue';
 import HierarchyPanel from './panels/HierarchyPanel.vue';
 import InspectorPanel from './panels/InspectorPanel.vue';
 import SceneCanvas from './preview/SceneCanvas.vue';
-import type { SceneCanvasView } from './preview/sceneCanvasGeometry';
+import { CompilerScenePreviewCache } from './preview/compilerSceneRuntimePreview';
+import type { SceneCanvasLayoutFrame, SceneCanvasView } from './preview/sceneCanvasGeometry';
 import { SceneDocument } from './document/SceneDocument';
 import {
-    duplicateSceneNode,
     findSceneTreeEntry,
+    findSceneNodeByLocator,
     remapSceneSelection,
+    sceneTreeLocatorsForIds,
     type EditorSceneAsset,
 } from './document/sceneTree';
 import {
     connectEditorSession,
     createEditorProjectTree,
     editorSceneFileApi,
-    readEditorSceneBindings,
+    openEditorProjectFile,
     readEditorProject,
+    readEditorScene,
+    readEditorUiState,
+    writeEditorUiState,
     type EditorScreenshotRequest,
     type EditorSessionConnection,
     type EditorSessionResumeState,
     type EditorSessionState,
     type EditorProject,
+    type EditorUiState,
 } from './services/editorApi';
 import { editorSelectionContext } from './services/editorContext';
 import type { ProjectFileTreeNode } from './services/projectFileTree';
 import { useEditorUiStore } from './stores/editorUi';
 
 const ui = useEditorUiStore();
-const { activeLeftTab, currentScenePath, selectedLocator, syncState } = storeToRefs(ui);
+const previewCache = markRaw(new CompilerScenePreviewCache());
+const { currentScenePath, selectedLocator, selectedLocators, syncState } = storeToRefs(ui);
 const project = ref<EditorProject>();
 const projectTree = ref<ProjectFileTreeNode>();
 const sceneInterfaces = ref<Record<string, SceneTemplateInterface>>({});
+const diskSceneDefaults = shallowRef<Record<string, Record<string, SceneTemplateValue>>>({});
+const sceneDefaultsRevision = ref(0);
+const assetTreeExpandedDirectories = ref<string[]>();
+const autoSave = ref(false);
+const theme = ref<EditorUiState['theme']>('dark');
 const document = ref<SceneDocument>();
+const sceneTabs = shallowRef<SceneTab[]>([]);
+const sceneTabBar = ref<HTMLElement>();
+const draggedSceneTabPath = ref<string>();
+const sceneTabDrop = ref<{ path: string; before: boolean }>();
+let sceneTabDragPoint: { x: number; y: number } | undefined;
+let sceneTabDragStart: { path: string; pointerId: number; x: number; y: number } | undefined;
+let suppressSceneTabClick = false;
+let sceneTabClickTimer: ReturnType<typeof setTimeout> | undefined;
+let sceneTabScrollFrame: number | undefined;
+let sceneTabScrollTime = 0;
 const documentRevision = ref(0);
+const selectedChildScenePath = computed(() => {
+    void documentRevision.value;
+    const current = document.value;
+    const node = current && selectedLocator.value
+        ? findSceneNodeByLocator(current.template.children, selectedLocator.value)
+        : undefined;
+    return node?.kind === 'sceneInstance' ? resolveSceneReference(current!.path, node.scene) : undefined;
+});
+const inspectorSceneDefaults = computed(() => {
+    void documentRevision.value;
+    return {
+        ...diskSceneDefaults.value,
+        ...Object.fromEntries(sceneTabs.value.map((tab) => [tab.path, tab.document.template.propDefaults ?? {}])),
+    };
+});
+watch([selectedChildScenePath, sceneDefaultsRevision], async ([path]) => {
+    if (!path || diskSceneDefaults.value[path] || sceneTabs.value.some((tab) => tab.path === path)) return;
+    const revision = sessionStateRevision;
+    const defaultsRevision = sceneDefaultsRevision.value;
+    try {
+        const scene = await readEditorScene(path);
+        if (revision !== sessionStateRevision || defaultsRevision !== sceneDefaultsRevision.value) return;
+        diskSceneDefaults.value = { ...diskSceneDefaults.value, [path]: parseSceneTemplate(scene.source).propDefaults ?? {} };
+    } catch (cause) {
+        if (revision === sessionStateRevision) error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+});
 const error = ref('');
+const closingPath = ref<string>();
+let remainingClosePaths: string[] = [];
+const tabCloseActions = [
+    { scope: 'current', label: '关闭当前' },
+    { scope: 'others', label: '关闭其它' },
+    { scope: 'left', label: '关闭左边' },
+    { scope: 'right', label: '关闭右边' },
+] as const;
+type TabCloseScope = typeof tabCloseActions[number]['scope'];
+const conflict = ref<{ path: string; localSource: string; diskSource: string; diskVersion: string }>();
+const closeModal = ref<HTMLElement>();
+const conflictModal = ref<HTMLElement>();
 const draggedAsset = ref<EditorSceneAsset>();
+const assetFocusRequest = ref<{ generation: number; path: string }>();
+const previewImagePath = ref<string>();
 const refreshing = ref(false);
 const previewState = ref<'loading' | 'ready' | 'error'>('loading');
 const sessionState = ref<'connecting' | 'active' | 'standby'>('connecting');
@@ -54,9 +120,16 @@ const standbyScenePath = ref<string>();
 const takeoverPending = ref(false);
 const hierarchyPanel = ref<{
     cancelCurrentDrag?: () => boolean;
+    copySelection?: () => void;
+    duplicateSelection?: () => void;
+    deleteSelection?: () => void;
+    pasteSelection?: () => void;
 }>();
 const sceneCanvas = ref<{
+    readLayoutFrame?: (locator: string) => SceneCanvasLayoutFrame | undefined;
     cancelCurrentInteraction?: () => boolean;
+    cancelPreviewBuild?: () => void;
+    resumePreviewBuild?: () => void;
     captureScreenshot?: () => Promise<{
         path: string;
         revision: string;
@@ -70,7 +143,14 @@ const sceneCanvas = ref<{
 const navigationEntries = ref<SceneNavigationEntry[]>([]);
 const navigationIndex = ref(-1);
 const navigationPending = ref(false);
-let unsubscribeDocument: (() => void) | undefined;
+const leftPanelWidth = ref(220);
+const hierarchyPanelWidth = ref(244);
+const rightPanelWidth = ref(360);
+const leftPanelCollapsed = ref(false);
+const hierarchyPanelCollapsed = ref(false);
+const rightPanelCollapsed = ref(false);
+type PanelSide = 'left' | 'hierarchy' | 'right';
+let panelResize: { side: PanelSide; startX: number; startWidth: number } | undefined;
 let sessionConnection: EditorSessionConnection | undefined;
 let sessionStateRevision = 0;
 let projectChangeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -78,17 +158,29 @@ let projectChangeGeneration = 0;
 let projectRefreshRunning = false;
 let editorDisposed = false;
 let sceneOpenGeneration = 0;
+let editorUiStateSaveGeneration = 0;
+let editorUiStateSaving = false;
+let assetFocusGeneration = 0;
 const pendingProjectChanges = new Set<string>();
 
 interface SceneNavigationEntry {
     path: string;
-    selectedLocator?: string;
-    view?: SceneCanvasView;
 }
 
-const sceneName = computed(() => currentScenePath.value?.split('/').at(-1)?.replace(/\.scene$/, '') ?? '未打开 Scene');
+interface SceneTab {
+    path: string;
+    document: SceneDocument;
+    selectedLocator?: string;
+    selectedLocators: string[];
+    view?: SceneCanvasView;
+    syncState: SceneDocument['syncState'];
+    pendingExternalReload: boolean;
+    unsubscribe: () => void;
+}
+
 const syncLabel = computed(() => ({
     synced: '已同步',
+    unsaved: '未保存',
     saving: '正在写入',
     conflict: '同步冲突',
     error: '写入失败',
@@ -100,42 +192,182 @@ const canNavigateForward = computed(() => (
     && !navigationPending.value
 ));
 
-function bindDocument(next: SceneDocument, selection?: string) {
-    unsubscribeDocument?.();
-    previewState.value = 'loading';
-    document.value = markRaw(next);
-    currentScenePath.value = next.path;
-    selectedLocator.value = selection;
-    syncState.value = next.syncState;
-    documentRevision.value += 1;
-    unsubscribeDocument = next.subscribe((event) => {
+function beginPanelResize(side: PanelSide, event: PointerEvent) {
+    if (event.button !== 0 || (side === 'left' ? leftPanelCollapsed.value : side === 'hierarchy' ? hierarchyPanelCollapsed.value : rightPanelCollapsed.value)) return;
+    event.preventDefault();
+    panelResize = {
+        side,
+        startX: event.clientX,
+        startWidth: side === 'left' ? leftPanelWidth.value : side === 'hierarchy' ? hierarchyPanelWidth.value : rightPanelWidth.value,
+    };
+    globalThis.document.documentElement.classList.add('is-resizing-panel');
+    window.addEventListener('pointermove', movePanelResize);
+    window.addEventListener('pointerup', endPanelResize);
+    window.addEventListener('pointercancel', endPanelResize);
+    window.addEventListener('blur', endPanelResize);
+}
+
+function movePanelResize(event: PointerEvent) {
+    if (!panelResize) return;
+    const delta = event.clientX - panelResize.startX;
+    if (panelResize.side === 'left') {
+        leftPanelWidth.value = Math.max(160, Math.min(360, panelResize.startWidth + delta));
+    } else if (panelResize.side === 'hierarchy') {
+        hierarchyPanelWidth.value = Math.max(190, Math.min(420, panelResize.startWidth + delta));
+    } else {
+        rightPanelWidth.value = Math.max(280, Math.min(520, panelResize.startWidth - delta));
+    }
+}
+
+function resizePanelWithKeyboard(side: PanelSide, event: KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 16 : -16;
+    if (side === 'left' && !leftPanelCollapsed.value) {
+        leftPanelWidth.value = Math.max(160, Math.min(360, leftPanelWidth.value + delta));
+    } else if (side === 'hierarchy' && !hierarchyPanelCollapsed.value) {
+        hierarchyPanelWidth.value = Math.max(190, Math.min(420, hierarchyPanelWidth.value + delta));
+    } else if (side === 'right' && !rightPanelCollapsed.value) {
+        rightPanelWidth.value = Math.max(280, Math.min(520, rightPanelWidth.value - delta));
+    }
+}
+
+function endPanelResize() {
+    panelResize = undefined;
+    globalThis.document.documentElement.classList.remove('is-resizing-panel');
+    window.removeEventListener('pointermove', movePanelResize);
+    window.removeEventListener('pointerup', endPanelResize);
+    window.removeEventListener('pointercancel', endPanelResize);
+    window.removeEventListener('blur', endPanelResize);
+}
+
+function tabFor(path: string) {
+    return sceneTabs.value.find((tab) => tab.path === path);
+}
+
+function selectNodes(locators: string[], primary = locators.at(-1)) {
+    selectedLocators.value = [...new Set(locators)];
+    selectedLocator.value = primary && selectedLocators.value.includes(primary)
+        ? primary
+        : selectedLocators.value.at(-1);
+}
+
+function remapTabSelection(tab: SceneTab, next: SceneDocument) {
+    const selections = [...new Set(tab.selectedLocators.flatMap((locator) => {
+        const mapped = remapSceneSelection(tab.document.template, next.template, locator);
+        return mapped ? [mapped] : [];
+    }))];
+    const primary = remapSceneSelection(tab.document.template, next.template, tab.selectedLocator);
+    return { selections, primary: primary && selections.includes(primary) ? primary : selections.at(-1) };
+}
+
+function subscribeTab(tab: SceneTab) {
+    tab.unsubscribe = tab.document.subscribe((event) => {
         if (event.type === 'syncStateChanged') {
-            syncState.value = event.state;
+            tab.syncState = event.state;
+            triggerRef(sceneTabs);
+            if (currentScenePath.value === tab.path) syncState.value = event.state;
+            publishEditorContext();
+            if (event.state === 'conflict') void loadConflict(tab);
+            if (event.state === 'synced' && tab.pendingExternalReload) void reloadPendingTab(tab);
         }
         if (event.type === 'commandApplied') {
-            documentRevision.value += 1;
-            selectedLocator.value = event.selection?.type === 'node'
-                ? event.selection.node
-                : undefined;
+            const retained = tab.selectedLocators.filter((locator) => !!findSceneTreeEntry(tab.document.template.children, locator));
+            const inserted = event.command.op === 'batch' && event.command.commands.every((child) => child.op === 'insertNode')
+                ? sceneTreeLocatorsForIds(tab.document.template.children,
+                    new Set(event.command.commands.flatMap((child) => child.op === 'insertNode' && child.node.kind !== 'slotOutlet' && child.node.id ? [child.node.id] : [])))
+                : [];
+            const propertyEdit = event.command.op === 'setNodeProp'
+                || (event.command.op === 'batch' && event.command.commands.every((child) => child.op === 'setNodeProp'));
+            const deleted = event.command.op === 'batch' && event.command.commands.every((child) => child.op === 'deleteNode');
+            if (inserted.length > 0) {
+                tab.selectedLocators = inserted;
+            } else if (propertyEdit) {
+                tab.selectedLocators = retained;
+            } else if (!deleted && event.selection?.type === 'node'
+                && findSceneTreeEntry(tab.document.template.children, event.selection.node)) {
+                tab.selectedLocators = [event.selection.node];
+            } else {
+                tab.selectedLocators = [];
+            }
+            tab.selectedLocator = tab.selectedLocators.includes(tab.selectedLocator ?? '')
+                ? tab.selectedLocator
+                : tab.selectedLocators.at(-1);
+            if (currentScenePath.value === tab.path) {
+                documentRevision.value += 1;
+                selectedLocators.value = [...tab.selectedLocators];
+                selectedLocator.value = tab.selectedLocator;
+            }
         }
     });
 }
 
-async function openScene(path: string, selection?: string, restoredView?: SceneCanvasView) {
+function replaceTabDocument(tab: SceneTab, next: SceneDocument, selection?: string, selections = selection ? [selection] : []) {
+    tab.unsubscribe();
+    tab.document = markRaw(next);
+    tab.selectedLocator = selection;
+    tab.selectedLocators = selections;
+    tab.syncState = next.syncState;
+    tab.pendingExternalReload = false;
+    subscribeTab(tab);
+    triggerRef(sceneTabs);
+    if (currentScenePath.value === tab.path) {
+        previewState.value = 'loading';
+        document.value = tab.document;
+        selectedLocator.value = selection;
+        selectedLocators.value = [...selections];
+        syncState.value = next.syncState;
+        documentRevision.value += 1;
+    }
+}
+
+async function activateTab(tab: SceneTab) {
+    if (currentScenePath.value === tab.path) return;
+    const previous = currentScenePath.value && tabFor(currentScenePath.value);
+    if (previous) {
+        previous.selectedLocator = selectedLocator.value;
+        previous.selectedLocators = [...selectedLocators.value];
+        previous.view = sceneCanvas.value?.captureView?.() ?? previous.view;
+    }
+    previewState.value = 'loading';
+    document.value = tab.document;
+    currentScenePath.value = tab.path;
+    selectedLocator.value = tab.selectedLocator;
+    selectedLocators.value = [...tab.selectedLocators];
+    syncState.value = tab.syncState;
+    documentRevision.value += 1;
+    scheduleEditorUiStateSave();
+    await nextTick();
+    if (currentScenePath.value === tab.path && tab.view) sceneCanvas.value?.restoreView?.(tab.view);
+}
+
+async function openScene(path: string, selection?: string, activate = true) {
     const revision = sessionStateRevision;
     const generation = ++sceneOpenGeneration;
     error.value = '';
     try {
-        const next = await SceneDocument.open(path, editorSceneFileApi);
+        let tab = tabFor(path);
+        const next = tab ? undefined : await SceneDocument.open(path, editorSceneFileApi, { autoSave: autoSave.value });
         if (
             sessionState.value !== 'active'
             || revision !== sessionStateRevision
             || generation !== sceneOpenGeneration
         ) return false;
-        bindDocument(next, selection);
-        await nextTick();
-        if (document.value !== next || generation !== sceneOpenGeneration) return false;
-        if (restoredView) sceneCanvas.value?.restoreView?.(restoredView);
+        if (!tab) {
+            tab = {
+                path,
+                document: markRaw(next!),
+                selectedLocator: selection,
+                selectedLocators: selection ? [selection] : [],
+                syncState: next!.syncState,
+                pendingExternalReload: false,
+                unsubscribe: () => {},
+            };
+            subscribeTab(tab);
+            sceneTabs.value = [...sceneTabs.value, tab];
+        }
+        if (activate) await activateTab(tab);
+        if (generation !== sceneOpenGeneration) return false;
         return true;
     } catch (cause) {
         if (
@@ -149,25 +381,14 @@ async function openScene(path: string, selection?: string, restoredView?: SceneC
     }
 }
 
-function resetSceneNavigation(path: string, selectedLocator?: string) {
-    navigationEntries.value = [{ path, selectedLocator }];
+function resetSceneNavigation(path: string) {
+    navigationEntries.value = [{ path }];
     navigationIndex.value = 0;
-}
-
-function captureCurrentNavigationEntry() {
-    const entry = navigationEntries.value[navigationIndex.value];
-    if (!entry || entry.path !== document.value?.path) return;
-    navigationEntries.value[navigationIndex.value] = {
-        ...entry,
-        selectedLocator: selectedLocator.value,
-        view: sceneCanvas.value?.captureView?.() ?? entry.view,
-    };
 }
 
 async function navigateToScene(path: string) {
     if (navigationPending.value || path === document.value?.path) return;
     navigationPending.value = true;
-    captureCurrentNavigationEntry();
     try {
         if (!await openScene(path)) return;
         navigationEntries.value = [
@@ -186,9 +407,8 @@ async function navigateHistory(offset: -1 | 1) {
     const target = navigationEntries.value[targetIndex];
     if (!target) return;
     navigationPending.value = true;
-    captureCurrentNavigationEntry();
     try {
-        if (!await openScene(target.path, target.selectedLocator, target.view)) return;
+        if (!await openScene(target.path)) return;
         navigationIndex.value = targetIndex;
     } finally {
         navigationPending.value = false;
@@ -202,7 +422,7 @@ function navigateToSceneReference(reference: string) {
 }
 
 async function readSceneInterfaces() {
-    const descriptors = await readEditorSceneBindings();
+    const descriptors = await previewCache.bindings.readDescriptors();
     return Object.fromEntries(
         Object.entries(descriptors).map(([scenePath, descriptor]) => [scenePath, descriptor.interface]),
     );
@@ -214,7 +434,12 @@ function projectChangeIsCurrent(generation: number) {
 
 async function applyProjectChanges(paths: readonly string[], generation: number) {
     if (!projectChangeIsCurrent(generation)) return;
-    const current = document.value;
+    const changedDefaults = paths.filter((path) => diskSceneDefaults.value[path] !== undefined);
+    if (changedDefaults.length > 0) {
+        diskSceneDefaults.value = Object.fromEntries(Object.entries(diskSceneDefaults.value)
+            .filter(([path]) => !changedDefaults.includes(path)));
+        sceneDefaultsRevision.value += 1;
+    }
     const currentProject = project.value;
     const knownFiles = new Map(currentProject?.files.map((file) => [file.path, file]));
     const unknownPaths = new Set(paths.filter((path) => !knownFiles.has(path)));
@@ -230,40 +455,69 @@ async function applyProjectChanges(paths: readonly string[], generation: number)
     });
     const pairedScripts = new Set(indexedProject?.scenes.map(pairedSceneScriptPath));
     const pairedScriptChanged = changedFiles.some((file) => file.kind === 'script' && pairedScripts.has(file.path));
-    const projectIndexChanged = changedFiles.some((file) => (
+    const projectIndexChanged = unknownPaths.size > 0 || changedFiles.some((file) => (
         file.kind === 'image'
-        || (file.kind === 'scene' && file.path !== current?.path)
-        || (file.kind === 'script' && pairedScripts.has(file.path) && unknownPaths.has(file.path))
+        || file.kind === 'scene'
+        || (file.kind === 'script' && pairedScripts.has(file.path))
     ));
-    const currentSceneChanged = !!current && paths.includes(current.path);
-    const currentSceneReload = currentSceneChanged && current
-        ? current.reloadIfChanged().catch((cause) => {
-            if (projectChangeIsCurrent(generation) && document.value === current) {
-                selectedLocator.value = undefined;
-            }
-            throw cause;
-        })
-        : undefined;
-    const [nextProject, nextSceneInterfaces, latest] = await Promise.all([
+    const changedTabs = sceneTabs.value.filter((tab) => paths.includes(tab.path));
+    for (const tab of changedTabs) {
+        if (tab.document.dirty) tab.pendingExternalReload = true;
+    }
+    let [nextProject, nextSceneInterfaces, reloadedTabs] = await Promise.all([
         projectIndexChanged
             ? indexedProject === currentProject ? readEditorProject() : indexedProject
             : undefined,
         pairedScriptChanged ? readSceneInterfaces() : undefined,
-        currentSceneReload,
+        Promise.all(changedTabs.map(async (tab) => ({
+            tab,
+            previous: tab.document,
+            latest: await tab.document.reloadIfChanged(),
+        }))),
     ]);
     if (!projectChangeIsCurrent(generation)) return;
     if (nextProject) {
+        const previousScenes = new Set(currentProject?.scenes);
+        const nextScenes = new Set(nextProject.scenes);
+        const scenesChanged = nextProject.scenes.some((path) => !previousScenes.has(path))
+            || [...previousScenes].some((path) => !nextScenes.has(path));
+        if (scenesChanged && !nextSceneInterfaces) {
+            previewCache.bindings.invalidateDescriptors();
+            nextSceneInterfaces = await readSceneInterfaces();
+            if (!projectChangeIsCurrent(generation)) return;
+        }
+        const nextPaths = new Set(nextProject.files.map((file) => file.path));
+        previewCache.invalidate([
+            ...nextProject.files.filter((file) => !knownFiles.has(file.path)).map((file) => file.path),
+            ...[...knownFiles.keys()].filter((path) => !nextPaths.has(path)),
+        ]);
         project.value = nextProject;
         projectTree.value = createEditorProjectTree(nextProject);
     }
     if (nextSceneInterfaces) {
         sceneInterfaces.value = nextSceneInterfaces;
     }
-    if (latest && current && document.value === current) {
-        const selection = remapSceneSelection(current.template, latest.template, selectedLocator.value);
-        bindDocument(latest, selection);
+    for (const { tab, previous, latest } of reloadedTabs) {
+        if (!latest || tab.document !== previous || !sceneTabs.value.includes(tab)) continue;
+        const { selections, primary } = remapTabSelection(tab, latest);
+        replaceTabDocument(tab, latest, primary, selections);
     }
     error.value = '';
+}
+
+async function reloadPendingTab(tab: SceneTab) {
+    const previous = tab.document;
+    try {
+        const latest = await previous.reloadIfChanged();
+        if (tabFor(tab.path) !== tab || tab.document !== previous || previous.syncState !== 'synced') return;
+        tab.pendingExternalReload = false;
+        if (latest) {
+            const { selections, primary } = remapTabSelection(tab, latest);
+            replaceTabDocument(tab, latest, primary, selections);
+        }
+    } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : String(cause);
+    }
 }
 
 async function flushProjectChanges() {
@@ -287,10 +541,14 @@ async function flushProjectChanges() {
         }
     } finally {
         projectRefreshRunning = false;
+        await nextTick();
+        if (!editorDisposed && sessionState.value === 'active') sceneCanvas.value?.resumePreviewBuild?.();
     }
 }
 
 function scheduleProjectChange(path: string) {
+    previewCache.invalidate([path]);
+    sceneCanvas.value?.cancelPreviewBuild?.();
     pendingProjectChanges.add(path);
     projectChangeGeneration += 1;
     if (projectChangeTimer) clearTimeout(projectChangeTimer);
@@ -311,10 +569,38 @@ function publishEditorContext() {
             previewState: previewState.value,
         },
         selection: editorSelectionContext(current.template, selectedLocator.value),
+        openScenes: sceneTabs.value.map((tab) => ({ path: tab.path, syncState: tab.syncState })),
     });
 }
 
-watch([document, documentRevision, selectedLocator, syncState, previewState], publishEditorContext, { flush: 'post' });
+watch([document, documentRevision, selectedLocator, selectedLocators, syncState, previewState, sceneTabs], publishEditorContext, { flush: 'post' });
+watch([selectedLocator, selectedLocators], ([selection, selections]) => {
+    const tab = currentScenePath.value && tabFor(currentScenePath.value);
+    if (tab) {
+        tab.selectedLocator = selection;
+        tab.selectedLocators = [...selections];
+    }
+});
+watch([closingPath, conflict], async () => {
+    await nextTick();
+    (conflictModal.value ?? closeModal.value)?.querySelector('button')?.focus();
+});
+
+function handleModalKeyDown(event: KeyboardEvent) {
+    if (event.key !== 'Tab') return;
+    const modal = conflictModal.value ?? closeModal.value;
+    if (!modal) return;
+    const buttons = Array.from(modal.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    const first = buttons[0];
+    const last = buttons.at(-1);
+    if (event.shiftKey && window.document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+    } else if (!event.shiftKey && window.document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+    }
+}
 
 async function captureEditorScreenshot(request: EditorScreenshotRequest) {
     const current = document.value;
@@ -358,19 +644,26 @@ async function refreshEditor() {
     error.value = '';
     refreshing.value = true;
     try {
-        const [nextProject, nextSceneInterfaces, latest] = await Promise.all([
-            readEditorProject(),
+        sceneCanvas.value?.cancelPreviewBuild?.();
+        void previewCache.clear();
+        const nextProject = await readEditorProject({ refresh: true });
+        const [nextSceneInterfaces, latest] = await Promise.all([
             readSceneInterfaces(),
             current.reloadIfChanged(),
         ]);
         if (document.value !== current || current.syncState !== 'synced') return;
-        const selection = latest
-            ? remapSceneSelection(current.template, latest.template, selectedLocator.value)
-            : selectedLocator.value;
         project.value = nextProject;
         projectTree.value = createEditorProjectTree(nextProject);
         sceneInterfaces.value = nextSceneInterfaces;
-        if (latest) bindDocument(latest, selection);
+        diskSceneDefaults.value = {};
+        sceneDefaultsRevision.value += 1;
+        if (latest) {
+            const tab = tabFor(current.path);
+            if (tab && tab.document === current) {
+                const { selections, primary } = remapTabSelection(tab, latest);
+                replaceTabDocument(tab, latest, primary, selections);
+            }
+        }
     } catch (cause) {
         error.value = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -396,41 +689,285 @@ async function redo() {
     }
 }
 
-function eventTargetsEditableControl(event: KeyboardEvent) {
-    const target = event.target;
-    return target instanceof Element && !!target.closest(
-        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-    );
+async function saveCurrentScene() {
+    const tab = currentScenePath.value && tabFor(currentScenePath.value);
+    if (tab) await saveTab(tab);
 }
 
-async function commitShortcutCommand(command: Parameters<SceneDocument['commitCommand']>[0]) {
-    const current = document.value;
-    if (!current) return;
+async function saveTab(tab: SceneTab) {
     error.value = '';
     try {
-        await current.commitCommand(command);
+        await tab.document.save();
+        return true;
+    } catch (cause) {
+        if (tab.document.syncState !== 'conflict') {
+            error.value = cause instanceof Error ? cause.message : String(cause);
+        }
+        return false;
+    }
+}
+
+async function loadConflict(tab: SceneTab) {
+    const conflictedDocument = tab.document;
+    try {
+        const disk = await readEditorScene(tab.path);
+        if (tabFor(tab.path) !== tab || tab.document !== conflictedDocument || tab.syncState !== 'conflict') return;
+        conflict.value = {
+            path: tab.path,
+            localSource: tab.document.source,
+            diskSource: disk.source,
+            diskVersion: disk.version,
+        };
+        cancelClosingTabs();
     } catch (cause) {
         error.value = cause instanceof Error ? cause.message : String(cause);
     }
 }
 
-function duplicateSelection() {
-    const current = document.value;
-    const selection = selectedLocator.value;
-    if (!current || !selection) return;
-    const entry = findSceneTreeEntry(current.template.children, selection);
-    if (!entry || entry.node.kind === 'slotOutlet') return;
-    void commitShortcutCommand({
-        op: 'insertNode',
-        parent: entry.parentLocator,
-        index: entry.index + 1,
-        node: duplicateSceneNode(current.template, entry.node),
-    });
+async function overwriteConflictedScene() {
+    const pending = conflict.value;
+    const tab = pending && tabFor(pending.path);
+    if (!pending || !tab) return;
+    error.value = '';
+    try {
+        await tab.document.saveOverVersion(pending.diskVersion);
+        conflict.value = undefined;
+    } catch (cause) {
+        if (tab.document.syncState === 'conflict') {
+            await loadConflict(tab);
+        } else {
+            error.value = cause instanceof Error ? cause.message : String(cause);
+        }
+    }
 }
 
-function deleteSelection() {
-    if (!selectedLocator.value) return;
-    void commitShortcutCommand({ op: 'deleteNode', node: selectedLocator.value });
+async function discardConflictedDraft() {
+    const pending = conflict.value;
+    const tab = pending && tabFor(pending.path);
+    if (!pending || !tab) return;
+    error.value = '';
+    try {
+        const latest = await SceneDocument.open(tab.path, editorSceneFileApi, { autoSave: autoSave.value });
+        if (tabFor(tab.path) !== tab) return;
+        const { selections, primary } = remapTabSelection(tab, latest);
+        replaceTabDocument(tab, latest, primary, selections);
+        conflict.value = undefined;
+    } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : String(cause);
+    }
+}
+
+function finishCloseTab(tab: SceneTab) {
+    const index = sceneTabs.value.indexOf(tab);
+    if (index < 0) return;
+    tab.unsubscribe();
+    sceneTabs.value = sceneTabs.value.filter((item) => item !== tab);
+    const currentHistory = navigationEntries.value[navigationIndex.value];
+    navigationEntries.value = navigationEntries.value.filter((entry) => entry.path !== tab.path);
+    navigationIndex.value = currentHistory
+        ? navigationEntries.value.findIndex((entry) => entry === currentHistory)
+        : -1;
+    if (navigationIndex.value < 0) navigationIndex.value = navigationEntries.value.length - 1;
+    if (currentScenePath.value === tab.path) {
+        const next = sceneTabs.value[Math.min(index, sceneTabs.value.length - 1)];
+        if (next) {
+            void activateTab(next);
+        } else {
+            document.value = undefined;
+            currentScenePath.value = undefined;
+            selectedLocator.value = undefined;
+            selectedLocators.value = [];
+            syncState.value = 'synced';
+            previewState.value = 'loading';
+            sessionConnection?.clearContext();
+            scheduleEditorUiStateSave();
+        }
+    } else {
+        scheduleEditorUiStateSave();
+    }
+    closingPath.value = undefined;
+    if (conflict.value?.path === tab.path) conflict.value = undefined;
+}
+
+function startSceneTabDrag(path: string, event: PointerEvent) {
+    if (event.button !== 0) return;
+    sceneTabDragStart = { path, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    window.addEventListener('pointermove', moveSceneTabDrag);
+    window.addEventListener('pointerup', dropSceneTab);
+    window.addEventListener('pointercancel', endSceneTabDrag);
+    window.addEventListener('blur', endSceneTabDrag);
+}
+
+function handleSceneTabClick(event: MouseEvent) {
+    if (!suppressSceneTabClick) return;
+    event.preventDefault();
+    event.stopPropagation();
+}
+
+function stopSceneTabScroll() {
+    if (sceneTabScrollFrame !== undefined) cancelAnimationFrame(sceneTabScrollFrame);
+    sceneTabScrollFrame = undefined;
+    sceneTabScrollTime = 0;
+}
+
+function endSceneTabDrag() {
+    if (draggedSceneTabPath.value) {
+        suppressSceneTabClick = true;
+        clearTimeout(sceneTabClickTimer);
+        sceneTabClickTimer = setTimeout(() => { suppressSceneTabClick = false; }, 0);
+    }
+    window.removeEventListener('pointermove', moveSceneTabDrag);
+    window.removeEventListener('pointerup', dropSceneTab);
+    window.removeEventListener('pointercancel', endSceneTabDrag);
+    window.removeEventListener('blur', endSceneTabDrag);
+    sceneTabDragStart = undefined;
+    stopSceneTabScroll();
+    draggedSceneTabPath.value = undefined;
+    sceneTabDragPoint = undefined;
+    sceneTabDrop.value = undefined;
+}
+
+function updateSceneTabDrop() {
+    const bar = sceneTabBar.value!;
+    const point = sceneTabDragPoint!;
+    const bounds = bar.getBoundingClientRect();
+    if (point.x < bounds.left || point.x > bounds.right || point.y < bounds.top || point.y > bounds.bottom) {
+        sceneTabDrop.value = undefined;
+        return;
+    }
+    const tabs = Array.from(bar.querySelectorAll<HTMLElement>('[data-scene-tab]'));
+    const next = tabs.find((tab) => {
+        const rect = tab.getBoundingClientRect();
+        return point.x < rect.left + rect.width / 2;
+    });
+    sceneTabDrop.value = { path: (next ?? tabs.at(-1)!).dataset.sceneTab!, before: !!next };
+}
+
+function scrollSceneTabs(timestamp: number) {
+    sceneTabScrollFrame = undefined;
+    if (!sceneTabDrop.value || !sceneTabDragPoint) return;
+    const bar = sceneTabBar.value!;
+    const bounds = bar.getBoundingClientRect();
+    const left = sceneTabDragPoint.x - bounds.left;
+    const right = bounds.right - sceneTabDragPoint.x;
+    const velocity = left < 32 ? -600 * (1 - left / 32) : right < 32 ? 600 * (1 - right / 32) : 0;
+    if (!velocity) return;
+    const elapsed = sceneTabScrollTime ? Math.min(timestamp - sceneTabScrollTime, 32) : 16;
+    sceneTabScrollTime = timestamp;
+    const previous = bar.scrollLeft;
+    bar.scrollLeft += velocity * elapsed / 1000;
+    if (bar.scrollLeft === previous) return;
+    updateSceneTabDrop();
+    sceneTabScrollFrame = requestAnimationFrame(scrollSceneTabs);
+}
+
+function moveSceneTabDrag(event: PointerEvent) {
+    const start = sceneTabDragStart;
+    if (!start || start.pointerId !== event.pointerId) return;
+    if (!draggedSceneTabPath.value && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+    draggedSceneTabPath.value = start.path;
+    sceneTabDragPoint = { x: event.clientX, y: event.clientY };
+    updateSceneTabDrop();
+    if (!sceneTabDrop.value) {
+        stopSceneTabScroll();
+    } else if (sceneTabScrollFrame === undefined) {
+        sceneTabScrollTime = 0;
+        sceneTabScrollFrame = requestAnimationFrame(scrollSceneTabs);
+    }
+}
+
+function dropSceneTab(event: PointerEvent) {
+    if (sceneTabDragStart?.pointerId !== event.pointerId) return;
+    if (!draggedSceneTabPath.value) {
+        endSceneTabDrag();
+        return;
+    }
+    sceneTabDragPoint = { x: event.clientX, y: event.clientY };
+    updateSceneTabDrop();
+    const dragged = tabFor(draggedSceneTabPath.value)!;
+    const target = sceneTabDrop.value;
+    if (target && target.path !== dragged.path) {
+        const reordered = sceneTabs.value.filter((tab) => tab !== dragged);
+        const index = reordered.findIndex((tab) => tab.path === target.path) + (target.before ? 0 : 1);
+        reordered.splice(index, 0, dragged);
+        if (reordered.some((tab, position) => tab !== sceneTabs.value[position])) {
+            sceneTabs.value = reordered;
+            scheduleEditorUiStateSave();
+        }
+    }
+    endSceneTabDrag();
+}
+
+function tabCloseTargets(path: string, scope: TabCloseScope) {
+    const index = sceneTabs.value.findIndex((tab) => tab.path === path);
+    switch (scope) {
+        case 'current': return sceneTabs.value.slice(index, index + 1);
+        case 'others': return sceneTabs.value.filter((tab) => tab.path !== path);
+        case 'left': return sceneTabs.value.slice(0, index);
+        case 'right': return sceneTabs.value.slice(index + 1);
+    }
+}
+
+function canCloseTabs(path: string, scope: TabCloseScope) {
+    const targets = tabCloseTargets(path, scope);
+    return targets.length > 0 && targets.every((tab) => tab.syncState !== 'saving');
+}
+
+function cancelClosingTabs() {
+    remainingClosePaths = [];
+    closingPath.value = undefined;
+}
+
+function continueClosingTabs() {
+    while (remainingClosePaths.length > 0) {
+        const tab = tabFor(remainingClosePaths.shift()!);
+        if (!tab) continue;
+        if (tab.syncState === 'saving') {
+            cancelClosingTabs();
+            return;
+        }
+        if (tab.document.dirty) {
+            closingPath.value = tab.path;
+            return;
+        }
+        finishCloseTab(tab);
+    }
+}
+
+function closeTab(path: string, scope: TabCloseScope = 'current') {
+    remainingClosePaths = tabCloseTargets(path, scope).map((tab) => tab.path);
+    continueClosingTabs();
+}
+
+function discardAndCloseTab() {
+    const tab = closingPath.value && tabFor(closingPath.value);
+    if (tab) finishCloseTab(tab);
+    continueClosingTabs();
+}
+
+async function saveAndCloseTab() {
+    const tab = closingPath.value && tabFor(closingPath.value);
+    if (!tab) return;
+    const saved = await saveTab(tab);
+    if (closingPath.value !== tab.path) return;
+    if (!saved) {
+        remainingClosePaths = [];
+        return;
+    }
+    finishCloseTab(tab);
+    continueClosingTabs();
+}
+
+async function saveAfterInputBlur() {
+    await nextTick();
+    await saveCurrentScene();
+}
+
+function eventTargetsEditableControl(event: KeyboardEvent) {
+    const target = event.target;
+    return target instanceof Element && !!target.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+    );
 }
 
 function cancelEditorInteraction() {
@@ -439,19 +976,38 @@ function cancelEditorInteraction() {
     const canceledCanvasInteraction = sceneCanvas.value?.cancelCurrentInteraction?.() ?? false;
     endAssetDrag();
     if (!canceledAssetDrag && !canceledHierarchyDrag && !canceledCanvasInteraction) {
-        selectedLocator.value = undefined;
+        selectNodes([]);
     }
 }
 
 function handleEditorKeyDown(event: KeyboardEvent) {
+    if (draggedSceneTabPath.value) {
+        if (event.code === 'Escape') endSceneTabDrag();
+        return;
+    }
+    if (event.target instanceof Element && event.target.closest('.scene-tab-context-menu')) return;
+    if (closingPath.value || conflict.value) {
+        if (event.code === 'Escape') {
+            event.preventDefault();
+            cancelClosingTabs();
+            conflict.value = undefined;
+        }
+        return;
+    }
     if (
         sessionState.value !== 'active'
         || !document.value
         || event.repeat
         || event.altKey
-        || eventTargetsEditableControl(event)
     ) return;
     const commandKey = event.metaKey || event.ctrlKey;
+    if (commandKey && !event.shiftKey && event.code === 'KeyS') {
+        event.preventDefault();
+        if (eventTargetsEditableControl(event) && event.target instanceof HTMLElement) event.target.blur();
+        void saveAfterInputBlur();
+        return;
+    }
+    if (eventTargetsEditableControl(event)) return;
     if (commandKey && event.code === 'KeyZ') {
         event.preventDefault();
         if (event.shiftKey) void redo();
@@ -460,12 +1016,22 @@ function handleEditorKeyDown(event: KeyboardEvent) {
     }
     if (commandKey && !event.shiftKey && event.code === 'KeyD') {
         event.preventDefault();
-        duplicateSelection();
+        hierarchyPanel.value?.duplicateSelection?.();
+        return;
+    }
+    if (commandKey && !event.shiftKey && event.code === 'KeyC') {
+        event.preventDefault();
+        hierarchyPanel.value?.copySelection?.();
+        return;
+    }
+    if (commandKey && !event.shiftKey && event.code === 'KeyV') {
+        event.preventDefault();
+        hierarchyPanel.value?.pasteSelection?.();
         return;
     }
     if (!commandKey && !event.shiftKey && (event.code === 'Delete' || event.code === 'Backspace')) {
         event.preventDefault();
-        deleteSelection();
+        hierarchyPanel.value?.deleteSelection?.();
         return;
     }
     if (!commandKey && !event.shiftKey && event.code === 'Escape') {
@@ -474,9 +1040,83 @@ function handleEditorKeyDown(event: KeyboardEvent) {
     }
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+    if (!sceneTabs.value.some((tab) => tab.document.dirty || tab.syncState === 'saving')) return;
+    event.preventDefault();
+    event.returnValue = '';
+}
+
 function startAssetDrag(asset: EditorSceneAsset) {
     draggedAsset.value = asset;
-    activeLeftTab.value = 'hierarchy';
+}
+
+function locateAsset(path: string) {
+    leftPanelCollapsed.value = false;
+    assetFocusRequest.value = { generation: ++assetFocusGeneration, path };
+}
+
+function previewImage(path: string) {
+    previewImagePath.value = path;
+    rightPanelCollapsed.value = false;
+}
+
+async function openAsset(path: string) {
+    try {
+        await openEditorProjectFile(path);
+    } catch (cause) {
+        error.value = `${path}：${cause instanceof Error ? cause.message : String(cause)}`;
+    }
+}
+
+function saveAssetTreeExpansion(directories: string[]) {
+    assetTreeExpandedDirectories.value = directories;
+    scheduleEditorUiStateSave();
+}
+
+function changeAutoSave(enabled: boolean) {
+    autoSave.value = enabled;
+    scheduleEditorUiStateSave();
+    for (const tab of sceneTabs.value) {
+        void tab.document.setAutoSave(enabled).catch((cause) => {
+            error.value = `${tab.path}: ${cause instanceof Error ? cause.message : String(cause)}`;
+        });
+    }
+}
+
+function changeTheme(nextTheme: EditorUiState['theme']) {
+    theme.value = nextTheme;
+    scheduleEditorUiStateSave();
+}
+
+watch(theme, (nextTheme) => {
+    globalThis.document.documentElement.dataset.theme = nextTheme;
+}, { immediate: true });
+
+function scheduleEditorUiStateSave() {
+    editorUiStateSaveGeneration += 1;
+    if (!editorUiStateSaving) void flushEditorUiState();
+}
+
+async function flushEditorUiState() {
+    editorUiStateSaving = true;
+    try {
+        while (true) {
+            if (editorDisposed || sessionState.value !== 'active') return;
+            const saveGeneration = editorUiStateSaveGeneration;
+            await writeEditorUiState({
+                assetTreeExpandedDirectories: assetTreeExpandedDirectories.value ?? [],
+                autoSave: autoSave.value,
+                theme: theme.value,
+                openScenePaths: sceneTabs.value.map((tab) => tab.path),
+                activeScenePath: currentScenePath.value,
+            });
+            if (saveGeneration === editorUiStateSaveGeneration) return;
+        }
+    } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+        editorUiStateSaving = false;
+    }
 }
 
 function endAssetDrag() {
@@ -484,18 +1124,29 @@ function endAssetDrag() {
 }
 
 function clearWorkspace() {
+    void previewCache.clear();
+    endSceneTabDrag();
     projectChangeGeneration += 1;
     sceneOpenGeneration += 1;
-    unsubscribeDocument?.();
-    unsubscribeDocument = undefined;
+    for (const tab of sceneTabs.value) tab.unsubscribe();
+    sceneTabs.value = [];
     document.value = undefined;
+    cancelClosingTabs();
+    conflict.value = undefined;
+    assetTreeExpandedDirectories.value = undefined;
+    autoSave.value = false;
+    theme.value = 'dark';
     projectTree.value = undefined;
     sceneInterfaces.value = {};
+    diskSceneDefaults.value = {};
     currentScenePath.value = undefined;
     selectedLocator.value = undefined;
+    selectedLocators.value = [];
     syncState.value = 'synced';
     documentRevision.value += 1;
     draggedAsset.value = undefined;
+    assetFocusRequest.value = undefined;
+    previewImagePath.value = undefined;
     refreshing.value = false;
     previewState.value = 'loading';
     navigationEntries.value = [];
@@ -511,19 +1162,29 @@ function clearWorkspace() {
 async function loadActiveWorkspace(resume?: EditorSessionResumeState) {
     const revision = sessionStateRevision;
     error.value = '';
-    const [nextProject, nextSceneInterfaces] = await Promise.all([
+    const [nextProject, nextSceneInterfaces, nextUiState] = await Promise.all([
         readEditorProject(),
         readSceneInterfaces(),
+        readEditorUiState(),
     ]);
     if (sessionState.value !== 'active' || revision !== sessionStateRevision) return;
     project.value = nextProject;
     projectTree.value = createEditorProjectTree(nextProject);
     sceneInterfaces.value = nextSceneInterfaces;
-    const scenePath = resume?.scenePath ?? nextProject.scenes[0];
-    if (scenePath) {
-        if (await openScene(scenePath, resume?.selectedLocator)) {
-            resetSceneNavigation(scenePath, resume?.selectedLocator);
-        }
+    assetTreeExpandedDirectories.value = nextUiState.assetTreeExpandedDirectories;
+    autoSave.value = nextUiState.autoSave ?? false;
+    theme.value = nextUiState.theme;
+    const savedPaths = (nextUiState.openScenePaths ?? []).filter((path) => nextProject.scenes.includes(path));
+    const activePath = resume?.scenePath ?? nextUiState.activeScenePath ?? savedPaths[0]
+        ?? (nextUiState.openScenePaths ? undefined : nextProject.scenes[0]);
+    const paths = [...new Set([...savedPaths, ...(activePath ? [activePath] : [])])];
+    for (const path of paths) {
+        await openScene(path, path === resume?.scenePath ? resume?.selectedLocator : undefined, false);
+    }
+    if (activePath && await openScene(activePath)) {
+        resetSceneNavigation(activePath);
+    } else if (paths.length === 0) {
+        sessionConnection?.clearContext();
     }
 }
 
@@ -571,6 +1232,7 @@ onMounted(async () => {
     window.addEventListener('pointerup', endAssetDrag);
     window.addEventListener('pointercancel', endAssetDrag);
     window.addEventListener('keydown', handleEditorKeyDown);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     try {
         const connection = await connectEditorSession(
             scheduleProjectChange,
@@ -595,15 +1257,21 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    void previewCache.clear();
+    endSceneTabDrag();
+    clearTimeout(sceneTabClickTimer);
+    globalThis.document.documentElement.removeAttribute('data-theme');
+    endPanelResize();
     editorDisposed = true;
     sceneOpenGeneration += 1;
     window.removeEventListener('pointerup', endAssetDrag);
     window.removeEventListener('pointercancel', endAssetDrag);
     window.removeEventListener('keydown', handleEditorKeyDown);
+    window.removeEventListener('beforeunload', handleBeforeUnload);
     if (projectChangeTimer) clearTimeout(projectChangeTimer);
     projectChangeGeneration += 1;
     pendingProjectChanges.clear();
-    unsubscribeDocument?.();
+    for (const tab of sceneTabs.value) tab.unsubscribe();
     sessionConnection?.close();
 });
 </script>
@@ -632,12 +1300,19 @@ onBeforeUnmount(() => {
       <p class="standby-note">接管后，另一个标签页将停止编辑。Undo / Redo 和画布视图不会迁移。</p>
     </section>
   </main>
-  <main v-else class="editor-shell">
+  <main
+    v-else
+    class="editor-shell"
+    :style="{
+      '--left-width': leftPanelCollapsed ? '40px' : `${leftPanelWidth}px`,
+      '--hierarchy-width': hierarchyPanelCollapsed ? '40px' : `${hierarchyPanelWidth}px`,
+      '--right-width': rightPanelCollapsed ? '40px' : `${rightPanelWidth}px`,
+    }"
+  >
     <header class="topbar">
-      <div class="brand">PIXIFACT</div>
-      <div class="scene-identity">
-        <strong>{{ sceneName }}</strong>
-        <span>{{ currentScenePath }}</span>
+      <div class="brand">
+        <strong>PIXIFACT</strong>
+        <span v-if="project?.name" class="project-name" :title="project?.root">{{ project.name }}</span>
       </div>
       <div class="history-tools">
         <button
@@ -673,68 +1348,321 @@ onBeforeUnmount(() => {
         <button type="button" title="重做" aria-label="重做" :disabled="!document?.canRedo" @click="redo">
           <Redo2 :size="16" />
         </button>
+        <button
+          type="button"
+          class="save-button"
+          title="保存 Scene（Ctrl/Cmd+S）"
+          aria-label="保存 Scene"
+          :disabled="!document?.dirty || syncState === 'saving'"
+          @click="saveCurrentScene"
+        >
+          <Save :size="15" /> 保存
+        </button>
       </div>
       <div class="sync-state" :data-state="syncState"><span />{{ syncLabel }}</div>
     </header>
 
+    <nav
+      ref="sceneTabBar"
+      class="scene-tabs"
+      aria-label="打开的 Scene"
+      @click.capture="handleSceneTabClick"
+    >
+      <ContextMenuRoot v-for="tab in sceneTabs" :key="tab.path" :modal="false">
+        <ContextMenuTrigger as-child>
+          <div
+            class="scene-tab"
+            :class="{
+              active: currentScenePath === tab.path,
+              dragging: draggedSceneTabPath === tab.path,
+              'drop-before': sceneTabDrop?.path === tab.path && sceneTabDrop.before,
+              'drop-after': sceneTabDrop?.path === tab.path && !sceneTabDrop.before,
+            }"
+            :data-scene-tab="tab.path"
+          >
+            <button
+              type="button"
+              class="scene-tab-activate"
+              :aria-label="`切换到 ${tab.path}`"
+              :aria-current="currentScenePath === tab.path ? 'page' : undefined"
+              :title="tab.path"
+              @click="navigateToScene(tab.path)"
+              @pointerdown="startSceneTabDrag(tab.path, $event)"
+              @dragstart.prevent
+            >
+              <span>{{ tab.path.split('/').at(-1) }}</span>
+              <span v-if="tab.syncState === 'conflict' || tab.syncState === 'error'" class="scene-tab-status error">!</span>
+              <span v-else-if="tab.document.dirty" class="scene-tab-status">●</span>
+            </button>
+            <button
+              type="button"
+              class="scene-tab-close"
+              :aria-label="`关闭 ${tab.path}`"
+              :title="`关闭 ${tab.path}`"
+              :disabled="tab.syncState === 'saving'"
+              @click="closeTab(tab.path)"
+            ><X :size="13" /></button>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuPortal>
+          <ContextMenuContent
+            as-child
+            class="scene-tab-context-menu"
+            :collision-padding="8"
+            @close-auto-focus="closingPath && $event.preventDefault()"
+          >
+            <div aria-label="标签页操作">
+              <ContextMenuItem
+                v-for="action in tabCloseActions"
+                :key="action.scope"
+                class="scene-tab-context-item"
+                :disabled="!canCloseTabs(tab.path, action.scope)"
+                @select="closeTab(tab.path, action.scope)"
+              >{{ action.label }}</ContextMenuItem>
+            </div>
+          </ContextMenuContent>
+        </ContextMenuPortal>
+      </ContextMenuRoot>
+    </nav>
+
     <section class="workspace">
-      <aside class="left-panel">
-        <TabsRoot v-model="activeLeftTab" class="left-tabs">
-          <TabsList class="tab-list" aria-label="项目面板">
-            <TabsTrigger class="tab-trigger" value="hierarchy">层级</TabsTrigger>
-            <TabsTrigger class="tab-trigger" value="assets">资产</TabsTrigger>
-          </TabsList>
-          <TabsContent class="tab-content" value="hierarchy">
-            <HierarchyPanel
-              ref="hierarchyPanel"
-              :document="document"
-              :dragged-asset="draggedAsset"
-              :revision="documentRevision"
-              :selected="selectedLocator"
-              @select="selectedLocator = $event"
-              @open-scene="navigateToSceneReference"
-              @asset-drop="endAssetDrag"
-            />
-          </TabsContent>
-          <TabsContent class="tab-content" value="assets">
-            <AssetsPanel
-              :project="project"
-              :current-scene="currentScenePath"
-              @asset-drag-start="startAssetDrag"
-              @open-scene="navigateToScene"
-            />
-          </TabsContent>
-        </TabsRoot>
+      <aside class="left-panel" :class="{ collapsed: leftPanelCollapsed }">
+        <button
+          v-if="leftPanelCollapsed"
+          class="panel-rail-toggle"
+          type="button"
+          title="展开资产面板"
+          aria-label="展开资产面板"
+          @click="leftPanelCollapsed = false"
+        ><PanelLeftOpen :size="17" /></button>
+        <div v-show="!leftPanelCollapsed" class="panel-title">
+          资产
+          <button
+            class="panel-collapse-button"
+            type="button"
+            title="收起资产面板"
+            aria-label="收起资产面板"
+            @click="leftPanelCollapsed = true"
+          ><PanelLeftClose :size="15" /></button>
+        </div>
+        <div v-show="!leftPanelCollapsed" class="asset-panel-content">
+          <AssetsPanel
+            :project="project"
+            :current-scene="currentScenePath"
+            :expanded-directories="assetTreeExpandedDirectories"
+            :focus-asset="assetFocusRequest"
+            :preview-image="previewImagePath"
+            @asset-drag-start="startAssetDrag"
+            @asset-tree-expansion-change="saveAssetTreeExpansion"
+            @open-asset="openAsset"
+            @open-scene="navigateToScene"
+            @preview-image="previewImage"
+          />
+        </div>
+        <div v-show="!leftPanelCollapsed" class="left-panel-footer">
+          <PopoverRoot>
+            <PopoverTrigger as-child>
+              <button class="settings-trigger" type="button" aria-label="设置" title="设置">
+                <Settings2 :size="16" />
+                <span>设置</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverPortal>
+              <PopoverContent class="editor-settings-popover" side="top" align="start" :side-offset="8">
+                <div class="settings-heading">设置</div>
+                <label class="settings-option">
+                  <span>
+                    <strong>自动保存</strong>
+                    <small>编辑 Scene 后立即写入文件</small>
+                  </span>
+                  <input
+                    class="settings-switch"
+                    type="checkbox"
+                    :checked="autoSave"
+                    aria-label="自动保存"
+                    @change="changeAutoSave(($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+                <div class="settings-theme">
+                  <strong>外观</strong>
+                  <div class="settings-theme-options" role="group" aria-label="外观主题">
+                    <button type="button" aria-label="跟随系统主题" :aria-pressed="theme === 'system'" @click="changeTheme('system')">跟随系统</button>
+                    <button type="button" aria-label="浅色主题" :aria-pressed="theme === 'light'" @click="changeTheme('light')">浅色</button>
+                    <button type="button" aria-label="深色主题" :aria-pressed="theme === 'dark'" @click="changeTheme('dark')">深色</button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </PopoverPortal>
+          </PopoverRoot>
+        </div>
       </aside>
+
+      <div
+        class="panel-resizer asset-resizer"
+        :class="{ disabled: leftPanelCollapsed }"
+        role="separator"
+        :tabindex="leftPanelCollapsed ? -1 : 0"
+        aria-label="调整资产面板宽度"
+        aria-orientation="vertical"
+        :aria-disabled="leftPanelCollapsed"
+        :aria-valuenow="leftPanelCollapsed ? 40 : leftPanelWidth"
+        aria-valuemin="160"
+        aria-valuemax="360"
+        @pointerdown="beginPanelResize('left', $event)"
+        @keydown="resizePanelWithKeyboard('left', $event)"
+      />
+
+      <aside class="hierarchy-sidebar" :class="{ collapsed: hierarchyPanelCollapsed }">
+        <button
+          v-if="hierarchyPanelCollapsed"
+          class="panel-rail-toggle"
+          type="button"
+          title="展开层级面板"
+          aria-label="展开层级面板"
+          @click="hierarchyPanelCollapsed = false"
+        ><PanelLeftOpen :size="17" /></button>
+        <div v-show="!hierarchyPanelCollapsed" class="panel-title">
+          层级
+          <button
+            class="panel-collapse-button"
+            type="button"
+            title="收起层级面板"
+            aria-label="收起层级面板"
+            @click="hierarchyPanelCollapsed = true"
+          ><PanelLeftClose :size="15" /></button>
+        </div>
+        <div v-show="!hierarchyPanelCollapsed" class="hierarchy-panel-content">
+          <HierarchyPanel
+            ref="hierarchyPanel"
+            :document="document"
+            :dragged-asset="draggedAsset"
+            :revision="documentRevision"
+            :selected="selectedLocator"
+            :selections="selectedLocators"
+            @select="selectNodes($event.locators, $event.primary)"
+            @open-scene="navigateToSceneReference"
+            @asset-drop="endAssetDrag"
+          />
+        </div>
+      </aside>
+
+      <div
+        class="panel-resizer hierarchy-resizer"
+        :class="{ disabled: hierarchyPanelCollapsed }"
+        role="separator"
+        :tabindex="hierarchyPanelCollapsed ? -1 : 0"
+        aria-label="调整层级面板宽度"
+        aria-orientation="vertical"
+        :aria-disabled="hierarchyPanelCollapsed"
+        :aria-valuenow="hierarchyPanelCollapsed ? 40 : hierarchyPanelWidth"
+        aria-valuemin="190"
+        aria-valuemax="420"
+        @pointerdown="beginPanelResize('hierarchy', $event)"
+        @keydown="resizePanelWithKeyboard('hierarchy', $event)"
+      />
 
       <section class="canvas-panel" aria-label="Scene 画布">
         <SceneCanvas
           ref="sceneCanvas"
+          :preview-cache="previewCache"
           :document="document"
           :dragged-asset="draggedAsset"
           :project-tree="projectTree"
           :scene-interfaces="sceneInterfaces"
           :selected="selectedLocator"
-          @select="selectedLocator = $event"
+          :selections="selectedLocators"
+          :revision="documentRevision"
+          @select="selectNodes($event.locators, $event.primary)"
           @open-scene="navigateToSceneReference"
           @asset-drop="endAssetDrag"
           @preview-state="previewState = $event"
         />
       </section>
 
-      <aside class="right-panel">
-        <div class="panel-title">INSPECTOR</div>
+      <div
+        class="panel-resizer inspector-resizer"
+        :class="{ disabled: rightPanelCollapsed }"
+        role="separator"
+        :tabindex="rightPanelCollapsed ? -1 : 0"
+        aria-label="调整右侧面板宽度"
+        aria-orientation="vertical"
+        :aria-disabled="rightPanelCollapsed"
+        :aria-valuenow="rightPanelCollapsed ? 40 : rightPanelWidth"
+        aria-valuemin="280"
+        aria-valuemax="520"
+        @pointerdown="beginPanelResize('right', $event)"
+        @keydown="resizePanelWithKeyboard('right', $event)"
+      />
+
+      <aside class="right-panel" :class="{ collapsed: rightPanelCollapsed }">
+        <button
+          v-if="rightPanelCollapsed"
+          class="panel-rail-toggle"
+          type="button"
+          title="展开检查器"
+          aria-label="展开检查器"
+          @click="rightPanelCollapsed = false"
+        ><PanelRightOpen :size="17" /></button>
+        <div v-else class="panel-title">
+          检查器
+          <button
+            class="panel-collapse-button"
+            type="button"
+            title="收起检查器"
+            aria-label="收起检查器"
+            @click="rightPanelCollapsed = true"
+          ><PanelRightClose :size="15" /></button>
+        </div>
         <InspectorPanel
+          v-show="!rightPanelCollapsed"
           :document="document"
           :dragged-asset="draggedAsset"
           :revision="documentRevision"
+          :read-layout-frame="previewState === 'ready' ? sceneCanvas?.readLayoutFrame : undefined"
           :scene-interfaces="sceneInterfaces"
+          :scene-defaults="inspectorSceneDefaults"
           :selected="selectedLocator"
+          :selections="selectedLocators"
           @asset-drop="endAssetDrag"
+          @locate-asset="locateAsset"
+        />
+        <AssetPreviewPanel
+          v-if="previewImagePath && !rightPanelCollapsed"
+          :path="previewImagePath"
+          :project="project"
+          @close="previewImagePath = undefined"
         />
       </aside>
     </section>
 
     <div v-if="error" class="global-error">{{ error }}</div>
+
+    <div v-if="closingPath" class="editor-modal-backdrop">
+      <section ref="closeModal" class="editor-modal" role="dialog" aria-modal="true" aria-labelledby="close-scene-title" @keydown="handleModalKeyDown">
+        <h2 id="close-scene-title">保存对 Scene 的修改？</h2>
+        <p>{{ closingPath }} 有未保存的修改。</p>
+        <div class="editor-modal-actions">
+          <button type="button" @click="cancelClosingTabs">取消</button>
+          <button type="button" :disabled="tabFor(closingPath)?.syncState === 'saving'" @click="discardAndCloseTab">放弃修改</button>
+          <button type="button" class="primary" :disabled="tabFor(closingPath)?.syncState === 'saving'" @click="saveAndCloseTab">保存并关闭</button>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="conflict" class="editor-modal-backdrop">
+      <section ref="conflictModal" class="editor-modal conflict-modal" role="dialog" aria-modal="true" aria-labelledby="conflict-scene-title" @keydown="handleModalKeyDown">
+        <h2 id="conflict-scene-title">Scene 文件已在外部修改</h2>
+        <p>{{ conflict.path }}：请选择保留哪个版本。覆盖操作会再次检查磁盘版本。</p>
+        <div class="conflict-sources">
+          <div><strong>Editor 草稿</strong><pre>{{ conflict.localSource }}</pre></div>
+          <div><strong>磁盘版本</strong><pre>{{ conflict.diskSource }}</pre></div>
+        </div>
+        <div class="editor-modal-actions">
+          <button type="button" @click="conflict = undefined">继续编辑草稿</button>
+          <button type="button" @click="discardConflictedDraft">放弃草稿并载入磁盘</button>
+          <button type="button" class="primary" @click="overwriteConflictedScene">用草稿覆盖磁盘</button>
+        </div>
+      </section>
+    </div>
   </main>
 </template>

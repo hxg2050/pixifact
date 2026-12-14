@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer as createNetServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -7,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSceneRevision } from 'pixifact/compiler';
 import { hintForCommandError } from 'pixifact';
 import { executePixifactCli } from '../packages/pixifact-cli/src/pixifact-cli';
+import { devPixifactTarget } from '../packages/pixifact-cli/src/viteTarget';
 
 const tempRoots: string[] = [];
 const execFileAsync = promisify(execFile);
@@ -88,8 +91,8 @@ function createViteTargetProject() {
     return root;
 }
 
-async function runCli(argv: string[]) {
-    const result = await executePixifactCli(argv);
+async function runCli(argv: string[], options?: Parameters<typeof executePixifactCli>[1]) {
+    const result = await executePixifactCli(argv, options);
     return {
         ...result,
         json: JSON.parse(result.stdout || result.stderr),
@@ -118,6 +121,33 @@ describe('Pixifact CLI', () => {
         expect(JSON.parse(stdout)).toMatchObject({
             aiPrimaryCommands: expect.arrayContaining(['summary', 'scene inspect --scene <scene-path>']),
         });
+    });
+
+    it.each([
+        { flags: [], host: '0.0.0.0' },
+        { flags: ['--inspect=127.0.0.1:0'], host: '127.0.0.1' },
+    ])('starts dev with one Inspector when Bun flags are $flags and preserves command errors', async ({ flags, host }) => {
+        const projectRoot = createViteTargetProject();
+        fs.writeFileSync(path.join(projectRoot, '.env.debug-game'), 'VITE_PLATFORM=invalid\n');
+        const cliPath = path.join(process.cwd(), 'packages/pixifact-cli/src/pixifact-cli.ts');
+
+        const result = await execFileAsync('bun', [
+            ...flags, cliPath, 'dev', '--mode', 'debug-game', '--project-root', projectRoot,
+        ]).catch((error) => error);
+
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr.match(/Listening:/g)).toHaveLength(1);
+        expect(new URL(result.stderr.match(/ws:\/\/[^\s]+/)[0]).hostname).toBe(host);
+        expect(result.stderr).toContain('VITE_PLATFORM must be web, wechat, or douyin.');
+    });
+
+    it.each([['--help'], ['dev', '--help']])('prints help without starting Inspector for %j', async (...args) => {
+        const cliPath = path.join(process.cwd(), 'packages/pixifact-cli/src/pixifact-cli.ts');
+        const { stdout, stderr } = await execFileAsync('bun', [cliPath, ...args]);
+
+        expect(stderr).toBe('');
+        expect(JSON.parse(stdout).aiPrimaryCommands).toContain('dev [--mode <vite-mode>]');
     });
 
     it('outputs a project summary as JSON', async () => {
@@ -168,6 +198,7 @@ describe('Pixifact CLI', () => {
                 'summary',
                 'scene inspect --scene <scene-path>',
                 'scene validate --scene <scene-path>',
+                'scene screenshot --scene <scene-path> --output <png-path>',
                 'compile-scenes',
                 'validate [--mode <vite-mode>]',
                 'build [--mode <vite-mode>]',
@@ -179,6 +210,7 @@ describe('Pixifact CLI', () => {
             runtimeCommands: [
                 'runtime list',
                 'runtime tree [--output <json-path>] [--runtime <runtime-id>]',
+                'runtime screenshot [--output <png-path>] [--runtime <runtime-id>]',
                 'runtime node <pixi-uid> [--runtime <runtime-id>]',
                 'runtime state [--runtime <runtime-id>]',
                 'runtime logs [--after <seq>] [--level <level>] [--runtime <runtime-id>]',
@@ -192,14 +224,86 @@ describe('Pixifact CLI', () => {
                 'editor',
                 'editor context',
                 'editor screenshot --output <png-path>',
-                'scene create --scene <scene-path> --name <SceneName>',
+                'scene create <scene-path>',
                 'node inspect --scene <scene-path> --node <locator>',
             ],
             nodeLocatorSource: 'scene inspect --scene <scene-path> returns node locator values',
             defaults: {
                 projectRoot: 'current working directory',
+                runtimeScreenshotOutput: '.pixifact/runtime/frame.png',
             },
         });
+    });
+
+    it('captures a selected Scene from disk without starting or changing the Editor', async () => {
+        const projectRoot = createCompilerSceneProject();
+        const output = path.join(projectRoot, 'captures', 'Button.png');
+        const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+        const captureSceneScreenshot = vi.fn(async () => ({
+            scenePath: 'src/scenes/Button.scene',
+            revision: 'scene:1:test',
+            width: 960,
+            height: 540,
+            data: png,
+        }));
+        const startEditor = vi.fn(() => {
+            throw new Error('Editor must not start.');
+        });
+
+        const result = await runCli([
+            'scene', 'screenshot', '--scene', 'src/scenes/Button.scene',
+            '--output', output, '--project-root', projectRoot,
+        ], { captureSceneScreenshot, startEditor });
+
+        expect(result.exitCode).toBe(0);
+        expect(result.json).toMatchObject({
+            ok: true,
+            scenePath: 'src/scenes/Button.scene',
+            width: 960,
+            height: 540,
+            output,
+            bytes: png.length,
+        });
+        expect(captureSceneScreenshot).toHaveBeenCalledWith({
+            projectRoot,
+            scenePath: 'src/scenes/Button.scene',
+        });
+        expect(startEditor).not.toHaveBeenCalled();
+        expect(fs.readFileSync(output)).toEqual(Buffer.from(png));
+    });
+
+    it('does not create a screenshot when Scene validation fails', async () => {
+        const projectRoot = createCompilerSceneProject();
+        const output = path.join(projectRoot, 'captures', 'invalid.png');
+        fs.writeFileSync(path.join(projectRoot, 'src', 'scenes', 'Button.scene'), '<Scene name="Wrong" />\n');
+        const captureSceneScreenshot = vi.fn();
+
+        const result = await runCli([
+            'scene', 'screenshot', '--scene', 'src/scenes/Button.scene',
+            '--output', output, '--project-root', projectRoot,
+        ], { captureSceneScreenshot });
+
+        expect(result.exitCode).toBe(1);
+        expect(result.json.error).toBe('Scene validation failed.');
+        expect(captureSceneScreenshot).not.toHaveBeenCalled();
+        expect(fs.existsSync(output)).toBe(false);
+    });
+
+    it('does not create a screenshot when the isolated renderer fails', async () => {
+        const projectRoot = createCompilerSceneProject();
+        const output = path.join(projectRoot, 'captures', 'failed.png');
+        const captureSceneScreenshot = vi.fn(async () => {
+            throw new Error('Preview asset failed to load.');
+        });
+
+        const result = await runCli([
+            'scene', 'screenshot', '--scene', 'src/scenes/Button.scene',
+            '--output', output, '--project-root', projectRoot,
+        ], { captureSceneScreenshot });
+
+        expect(result.exitCode).toBe(1);
+        expect(result.json.error).toBe('Preview asset failed to load.');
+        expect(fs.existsSync(output)).toBe(false);
     });
 
     it('rejects flags outside the Vite mode command contract', async () => {
@@ -239,6 +343,40 @@ describe('Pixifact CLI', () => {
 
         expect(result.exitCode).toBe(1);
         expect(result.json.error).toBe('VITE_PLATFORM must be web, wechat, or douyin.');
+    });
+
+    it.each([undefined, '127.0.0.1'])('serves Web dev on the default LAN host or configured host %s and reports URLs', async (host) => {
+        const projectRoot = createViteTargetProject();
+        const addressPath = path.join(projectRoot, 'listening.json');
+        const compilerNode = path.join(process.cwd(), 'packages/pixifact/src/compiler-node/index.ts');
+        const portProbe = createNetServer().listen(0);
+        await once(portProbe, 'listening');
+        const port = (portProbe.address() as { port: number }).port;
+        await new Promise<void>((resolve) => portProbe.close(() => resolve()));
+        fs.writeFileSync(path.join(projectRoot, 'vite.config.ts'), [
+            "import { writeFileSync } from 'node:fs';",
+            `import { pixifact } from ${JSON.stringify(compilerNode)};`,
+            'export default ({ command }) => ({',
+            "  base: '/play/',",
+            `  server: command === 'serve' ? ${JSON.stringify({ port, host, strictPort: true })} : {},`,
+            '  plugins: [pixifact(), {',
+            "    name: 'record-listening-address',",
+            `    configureServer(server) { server.httpServer.once('listening', () => writeFileSync(${JSON.stringify(addressPath)}, JSON.stringify(server.httpServer.address()))); },`,
+            '  }],',
+            '});',
+        ].join('\n'));
+
+        const session = await devPixifactTarget(projectRoot, 'game1');
+        try {
+            expect(host ? [host] : ['0.0.0.0', '::']).toContain(JSON.parse(fs.readFileSync(addressPath, 'utf8')).address);
+            expect(session.urls?.local).toHaveLength(1);
+            expect(session.urls!.local[0]).toMatch(/\/play\/$/);
+            const page = await fetch(session.urls!.local[0]);
+            expect(page.status).toBe(200);
+            expect(await page.text()).toContain('src/main.ts');
+        } finally {
+            await session.close();
+        }
     });
 
     it('requires VITE_APP_ID only for mini game modes', async () => {
@@ -440,6 +578,128 @@ describe('Pixifact CLI', () => {
         });
     });
 
+    it('writes a runtime screenshot to the explicit output path', async () => {
+        const projectRoot = createTempProject();
+        const output = path.join(projectRoot, '.pixifact', 'runtime', 'frame.png');
+        const data = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+        const captureRuntimeScreenshot = vi.fn(async () => ({
+            ok: true as const,
+            runtimeId: 'runtime-a',
+            width: 750,
+            height: 1334,
+            data,
+        }));
+
+        const result = await executePixifactCli([
+            'runtime',
+            'screenshot',
+            '--project-root',
+            projectRoot,
+            '--output',
+            output,
+        ], { captureRuntimeScreenshot });
+
+        expect(result.exitCode).toBe(0);
+        expect(captureRuntimeScreenshot).toHaveBeenCalledWith({
+            projectRoot,
+            runtimeId: undefined,
+        });
+        expect(fs.readFileSync(output)).toEqual(Buffer.from(data));
+        expect(JSON.parse(result.stdout)).toEqual({
+            ok: true,
+            runtimeId: 'runtime-a',
+            width: 750,
+            height: 1334,
+            bytes: data.byteLength,
+            output: path.resolve(output),
+            capturedAt: expect.any(String),
+        });
+    });
+
+    it('uses the project runtime frame path when output is omitted', async () => {
+        const projectRoot = createTempProject();
+        const output = path.join(projectRoot, '.pixifact', 'runtime', 'frame.png');
+        const data = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 4, 5, 6]);
+        const captureRuntimeScreenshot = vi.fn(async () => ({
+            ok: true as const,
+            runtimeId: 'runtime-a',
+            width: 750,
+            height: 1334,
+            data,
+        }));
+
+        const result = await executePixifactCli([
+            'runtime',
+            'screenshot',
+            '--project-root',
+            projectRoot,
+        ], { captureRuntimeScreenshot });
+
+        expect(result.exitCode).toBe(0);
+        expect(captureRuntimeScreenshot).toHaveBeenCalledWith({
+            projectRoot,
+            runtimeId: undefined,
+        });
+        expect(fs.readFileSync(output)).toEqual(Buffer.from(data));
+        expect(JSON.parse(result.stdout)).toEqual({
+            ok: true,
+            runtimeId: 'runtime-a',
+            width: 750,
+            height: 1334,
+            bytes: data.byteLength,
+            output,
+            capturedAt: expect.any(String),
+        });
+    });
+
+    it('does not write a runtime screenshot when capture fails', async () => {
+        const projectRoot = createTempProject();
+        const output = path.join(projectRoot, 'failed.png');
+        const captureRuntimeScreenshot = vi.fn(async () => ({
+            ok: false as const,
+            error: 'No Pixifact Runtime game page is connected for this project.',
+        }));
+
+        const result = await executePixifactCli([
+            'runtime',
+            'screenshot',
+            '--project-root',
+            projectRoot,
+            '--output',
+            output,
+        ], { captureRuntimeScreenshot });
+
+        expect(result.exitCode).toBe(1);
+        expect(fs.existsSync(output)).toBe(false);
+        expect(JSON.parse(result.stderr)).toMatchObject({
+            ok: false,
+            error: 'No Pixifact Runtime game page is connected for this project.',
+        });
+    });
+
+    it('does not write the default runtime screenshot when capture fails', async () => {
+        const projectRoot = createTempProject();
+        const output = path.join(projectRoot, '.pixifact', 'runtime', 'frame.png');
+        const captureRuntimeScreenshot = vi.fn(async () => ({
+            ok: false as const,
+            error: 'No Pixifact Runtime game page is connected for this project.',
+        }));
+
+        const result = await executePixifactCli([
+            'runtime',
+            'screenshot',
+            '--project-root',
+            projectRoot,
+        ], { captureRuntimeScreenshot });
+
+        expect(result.exitCode).toBe(1);
+        expect(fs.existsSync(output)).toBe(false);
+        expect(JSON.parse(result.stderr)).toMatchObject({
+            ok: false,
+            error: 'No Pixifact Runtime game page is connected for this project.',
+        });
+    });
+
     it('maps pointer and keyboard CLI commands to limited runtime input requests', async () => {
         const projectRoot = createTempProject();
         const queryRuntime = vi.fn(async () => ({ runtimeId: 'runtime-a', dispatched: true }));
@@ -528,7 +788,7 @@ describe('Pixifact CLI', () => {
     it('reads the current project Editor context without exposing mutation', async () => {
         const projectRoot = createTempProject();
         const context = {
-            protocolVersion: 3,
+            protocolVersion: 4,
             projectRoot,
             editor: { connected: true, updatedAt: '2026-08-03T08:00:00.000Z' },
             scene: {
@@ -536,6 +796,7 @@ describe('Pixifact CLI', () => {
                 revision: 'sha256:current',
                 syncState: 'synced',
             },
+            openScenes: [{ path: 'src/scenes/Button.scene', syncState: 'synced' }],
             selection: {
                 kind: 'node',
                 locator: '0:label',
@@ -644,46 +905,6 @@ describe('Pixifact CLI', () => {
         });
     });
 
-    it('includes pixifact project run config in summary without running it', async () => {
-        const projectRoot = createTempProject();
-        fs.writeFileSync(path.join(projectRoot, 'pixifact.project.json'), JSON.stringify({
-            version: 2,
-            name: 'Space HUD Game',
-            scenes: {
-                hud: 'src/scenes/Button.scene',
-            },
-            run: {
-                command: 'bun',
-                args: ['run', 'dev'],
-                cwd: '.',
-                url: 'http://localhost:5173',
-            },
-        }), 'utf8');
-
-        const result = await runCli(['summary', '--project-root', projectRoot]);
-
-        expect(result.exitCode).toBe(0);
-        expect(result.json.project).toEqual({
-            name: 'Space HUD Game',
-            resolution: {
-                width: 750,
-                height: 1334,
-            },
-            viewport: {
-                mode: 'showAll',
-            },
-            scenes: {
-                hud: 'src/scenes/Button.scene',
-            },
-            run: {
-                command: 'bun',
-                args: ['run', 'dev'],
-                cwd: '.',
-                url: 'http://localhost:5173',
-            },
-        });
-    });
-
     it('creates a new compiler Scene file pair', async () => {
         const projectRoot = createCompilerSceneProject();
 
@@ -692,10 +913,7 @@ describe('Pixifact CLI', () => {
             'create',
             '--project-root',
             projectRoot,
-            '--scene',
             'src/scenes/Login.scene',
-            '--name',
-            'Login',
         ]);
         const savedScene = fs.readFileSync(path.join(projectRoot, 'src/scenes/Login.scene'), 'utf8');
         const savedScript = fs.readFileSync(path.join(projectRoot, 'src/scenes/Login.ts'), 'utf8');
@@ -712,6 +930,45 @@ describe('Pixifact CLI', () => {
         });
         expect(savedScene).toBe('<Scene name="Login">\n</Scene>\n');
         expect(savedScript).toContain('export class Login extends Group');
+    });
+
+    it('does not retain redundant Scene creation flags', async () => {
+        const projectRoot = createCompilerSceneProject();
+
+        const result = await runCli([
+            'scene',
+            'create',
+            '--project-root',
+            projectRoot,
+            '--scene',
+            'src/scenes/Login.scene',
+            '--name',
+            'Login',
+        ]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+            ok: false,
+            error: 'Unknown option "--scene" for Pixifact scene create.',
+        });
+        expect(fs.existsSync(path.join(projectRoot, 'src/scenes/Login.scene'))).toBe(false);
+    });
+
+    it('requires a Scene path when creating a Scene', async () => {
+        const projectRoot = createCompilerSceneProject();
+
+        const result = await runCli([
+            'scene',
+            'create',
+            '--project-root',
+            projectRoot,
+        ]);
+
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+            ok: false,
+            error: 'Scene create requires a project-relative .scene path.',
+        });
     });
 
 
@@ -1570,10 +1827,7 @@ import { Group } from 'pixifact/runtime';
             'create',
             '--project-root',
             projectRoot,
-            '--scene',
             'src/scenes/Button.scene',
-            '--name',
-            'Existing',
         ]);
         const saved = fs.readFileSync(path.join(projectRoot, 'src/scenes/Button.scene'), 'utf8');
 
@@ -1595,10 +1849,7 @@ import { Group } from 'pixifact/runtime';
             'create',
             '--project-root',
             projectRoot,
-            '--scene',
             '../Login.scene',
-            '--name',
-            'Login',
         ]);
 
         expect(result.exitCode).toBe(1);
