@@ -124,6 +124,75 @@ describe('NineImage slice dialog', () => {
         expect((input(wrapper, 'leftWidth').element as HTMLInputElement).value).toBe('10');
     });
 
+    it('resizes the stretch preview through eight handles in logical units without fitting during the drag', async () => {
+        const { wrapper } = await open();
+        const host = wrapper.get('[data-slice-preview]');
+        const app = applications[0];
+        const image = app.stage.children[0] as NineImage;
+        expect(wrapper.findAll('[data-slice-preview-handle]')).toHaveLength(8);
+        await wrapper.get('[data-slice-preview-width]').setValue('800');
+        await wrapper.get('[data-slice-preview-height]').setValue('600');
+        const scale = app.stage.scale.x;
+        const origin = { x: app.stage.x, y: app.stage.y };
+        const start = { clientX: origin.x + 800 * scale, clientY: origin.y + 600 * scale };
+        await wrapper.get('[data-slice-preview-handle="se"]').trigger('pointerdown', { pointerId: 10, button: 0, ...start });
+        await host.trigger('pointermove', { pointerId: 11, clientX: start.clientX + 100, clientY: start.clientY + 100 });
+        expect([image.width, image.height]).toEqual([800, 600]);
+        await host.trigger('pointermove', { pointerId: 10, clientX: start.clientX + 100 * scale, clientY: start.clientY + 50 * scale });
+        expect([image.width, image.height]).toEqual([900, 650]);
+        expect((wrapper.get('[data-slice-preview-width]').element as HTMLInputElement).value).toBe('900');
+        expect((wrapper.get('[data-slice-preview-height]').element as HTMLInputElement).value).toBe('650');
+        expect(app.stage.scale.x).toBe(scale);
+        expect([app.stage.x, app.stage.y]).toEqual([origin.x, origin.y]);
+        await host.trigger('pointerup', { pointerId: 10 });
+        expect(app.stage.scale.x).toBeCloseTo(368 / 900);
+        expect(wrapper.emitted('apply')).toBeUndefined();
+        await wrapper.get('[data-slice-apply]').trigger('click');
+        expect(wrapper.emitted('apply')).toEqual([[initialSlices]]);
+    });
+
+    it('anchors the opposite preview edges, restores cancelled drags, and clamps pointer and keyboard resizing', async () => {
+        const { wrapper } = await open();
+        const host = wrapper.get('[data-slice-preview]');
+        const app = applications[0];
+        const image = app.stage.children[0] as NineImage;
+        await wrapper.get('[data-slice-preview-handle="nw"]').trigger('pointerdown', { pointerId: 12, button: 0, clientX: 40, clientY: 60 });
+        await host.trigger('pointermove', { pointerId: 12, clientX: 80, clientY: 85 });
+        expect([image.width, image.height]).toEqual([280, 155]);
+        expect(app.stage.x + (image.x + image.width) * app.stage.scale.x).toBe(360);
+        expect(app.stage.y + (image.y + image.height) * app.stage.scale.y).toBe(240);
+        const frame = wrapper.get('[data-slice-preview-frame]');
+        expect(frame.attributes('style')).toContain('left: 80px');
+        expect(frame.attributes('style')).toContain('top: 85px');
+        await host.trigger('pointercancel', { pointerId: 12 });
+        expect([image.width, image.height]).toEqual([320, 180]);
+        await wrapper.get('[data-slice-preview-handle="w"]').trigger('pointerdown', { pointerId: 13, button: 0, clientX: 40, clientY: 150 });
+        await host.trigger('pointermove', { pointerId: 13, clientX: 1000, clientY: 150 });
+        await host.trigger('pointerup', { pointerId: 13 });
+        expect([image.width, image.height]).toEqual([1, 180]);
+        await wrapper.get('[data-slice-preview-handle="e"]').trigger('keydown', { key: 'ArrowLeft' });
+        expect(image.width).toBe(1);
+        await wrapper.get('[data-slice-preview-handle="se"]').trigger('keydown', { key: 'ArrowRight' });
+        await wrapper.get('[data-slice-preview-handle="se"]').trigger('keydown', { key: 'ArrowDown' });
+        expect([image.width, image.height]).toEqual([2, 181]);
+        await wrapper.get('[data-slice-preview-height]').setValue('');
+        expect(wrapper.find('[data-slice-preview-frame]').exists()).toBe(false);
+    });
+
+    it('releases the preview pointer capture when closing without applying preview dimensions', async () => {
+        const { wrapper } = await open();
+        vi.mocked(HTMLElement.prototype.hasPointerCapture).mockReturnValue(true);
+        const release = vi.spyOn(HTMLElement.prototype, 'releasePointerCapture').mockImplementation(() => {});
+        await wrapper.get('[data-slice-preview-handle="e"]').trigger('pointerdown', { pointerId: 14, button: 0, clientX: 360, clientY: 150 });
+        await wrapper.get('[data-slice-preview]').trigger('pointermove', { pointerId: 14, clientX: 390, clientY: 150 });
+        wrapper.unmount();
+        wrappers.pop();
+        expect(release).toHaveBeenCalledExactlyOnceWith(14);
+        expect(Application.prototype.destroy).toHaveBeenCalledOnce();
+        expect(wrapper.emitted('apply')).toBeUndefined();
+        expect(texture.destroyed).toBe(false);
+    });
+
     it('allows zero and coincident borders, rejects invalid input, and keeps fractional entries', async () => {
         const { wrapper } = await open();
         await input(wrapper, 'leftWidth').setValue('0');

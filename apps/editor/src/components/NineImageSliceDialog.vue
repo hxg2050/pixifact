@@ -6,13 +6,17 @@ import { NineImage } from 'pixifact/runtime';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { CompilerScenePreviewCache } from '../preview/compilerSceneRuntimePreview';
 import type { ProjectFileTreeNode } from '../services/projectFileTree';
-import { fitSceneCanvasView, panSceneCanvasView } from '../preview/sceneCanvasGeometry';
+import {
+    fitSceneCanvasView, panSceneCanvasView, resizeSceneCanvasGeometry,
+    type SceneCanvasGeometry, type SceneCanvasPoint, type SceneCanvasResizeHandle,
+} from '../preview/sceneCanvasGeometry';
 
 type SliceKey = typeof pixiSceneNineSliceProps[number];
 type Slices = Record<SliceKey, number>;
 const props = defineProps<{ source: string; slices: Slices; cache: CompilerScenePreviewCache; projectTree: ProjectFileTreeNode }>();
 const emit = defineEmits<{ apply: [slices: Slices]; close: [] }>();
 const labels: Record<SliceKey, string> = { leftWidth: '左', rightWidth: '右', topHeight: '上', bottomHeight: '下' };
+const previewHandles: Record<SceneCanvasResizeHandle, string> = { nw: '左上角', n: '上边', ne: '右上角', e: '右边', se: '右下角', s: '下边', sw: '左下角', w: '左边' };
 const dialog = ref<HTMLDialogElement>();
 const closeButton = ref<HTMLButtonElement>();
 const originalHost = ref<HTMLDivElement>();
@@ -20,6 +24,7 @@ const originalCanvas = ref<HTMLCanvasElement>();
 const previewHost = ref<HTMLDivElement>();
 const draft = reactive<Record<SliceKey, number | string>>({ ...props.slices });
 const previewSize = reactive<{ width: number | string; height: number | string }>({ width: 320, height: 180 });
+const previewFrame = ref<SceneCanvasGeometry>();
 const imageSize = ref<{ width: number; height: number }>();
 const view = reactive({ x: 0, y: 0, scale: 1 });
 const loading = ref(true);
@@ -31,6 +36,7 @@ let image: NineImage | undefined;
 let lease: ReturnType<CompilerScenePreviewCache['acquire']> | undefined;
 let observer: ResizeObserver | undefined;
 let drag: { pointerId: number; target: HTMLElement; key?: SliceKey; x: number; y: number; view: typeof view; slices: typeof draft } | undefined;
+let previewResize: { pointerId: number; target: HTMLElement; handle: SceneCanvasResizeHandle; x: number; y: number; scale: number; geometry: SceneCanvasGeometry } | undefined;
 
 const slices = computed(() => Object.fromEntries(pixiSceneNineSliceProps.map((key) => [key, Number(draft[key])])) as Slices);
 const validation = computed(() => {
@@ -60,19 +66,71 @@ function fitOriginal(scale?: number) {
 }
 
 function renderPreview() {
-    if (!app || !image) return;
+    if (disposed || !app || !image) return;
     image.visible = !validation.value;
     if (image.visible) {
         Object.assign(image, slices.value, { width: Number(previewSize.width), height: Number(previewSize.height) });
         const host = previewHost.value!;
         app.renderer.resize(host.clientWidth, host.clientHeight);
-        const fitted = fitSceneCanvasView({ width: host.clientWidth - 32, height: host.clientHeight - 32 }, image);
-        app.stage.scale.set(fitted.scale);
-        app.stage.position.set(fitted.x + 16, fitted.y + 16);
+        if (!previewResize) {
+            image.position.set(0, 0);
+            const fitted = fitSceneCanvasView({ width: host.clientWidth - 32, height: host.clientHeight - 32 }, image);
+            app.stage.scale.set(fitted.scale);
+            app.stage.position.set(fitted.x + 16, fitted.y + 16);
+        }
+        previewFrame.value = {
+            x: app.stage.x + image.x * app.stage.scale.x, y: app.stage.y + image.y * app.stage.scale.y,
+            width: image.width * app.stage.scale.x, height: image.height * app.stage.scale.y,
+        };
     }
     app.render();
 }
 watch([slices, validation, () => previewSize.width, () => previewSize.height], renderPreview);
+
+function resizePreview(handle: SceneCanvasResizeHandle, geometry: SceneCanvasGeometry, delta: SceneCanvasPoint) {
+    const changes = resizeSceneCanvasGeometry({}, geometry, handle, delta)!;
+    const next = { ...geometry, ...Object.fromEntries(changes.map(({ prop, value }) => [prop, value])) };
+    image!.position.set(next.x, next.y);
+    Object.assign(previewSize, { width: next.width, height: next.height });
+    renderPreview();
+}
+
+function beginPreviewResize(event: PointerEvent, handle: SceneCanvasResizeHandle) {
+    if (event.button !== 0 || loading.value || error.value || validation.value || drag || previewResize) return;
+    event.preventDefault();
+    const target = event.currentTarget as HTMLElement;
+    target.setPointerCapture(event.pointerId);
+    previewResize = {
+        pointerId: event.pointerId, target, handle, x: event.clientX, y: event.clientY, scale: app!.stage.scale.x,
+        geometry: { x: 0, y: 0, width: Number(previewSize.width), height: Number(previewSize.height) },
+    };
+}
+
+function movePreviewResize(event: PointerEvent) {
+    if (!previewResize || previewResize.pointerId !== event.pointerId) return;
+    resizePreview(previewResize.handle, previewResize.geometry, {
+        x: (event.clientX - previewResize.x) / previewResize.scale,
+        y: (event.clientY - previewResize.y) / previewResize.scale,
+    });
+}
+
+function endPreviewResize(event?: PointerEvent, cancel = false) {
+    const current = previewResize;
+    if (!current || (event && current.pointerId !== event.pointerId)) return;
+    previewResize = undefined;
+    if (cancel) Object.assign(previewSize, { width: current.geometry.width, height: current.geometry.height });
+    if (current.target.hasPointerCapture(current.pointerId)) current.target.releasePointerCapture(current.pointerId);
+    renderPreview();
+}
+
+function nudgePreview(event: KeyboardEvent, handle: SceneCanvasResizeHandle) {
+    if (validation.value || previewResize) return;
+    const delta = { x: event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0,
+        y: event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0 };
+    if (!delta.x && !delta.y) return;
+    event.preventDefault();
+    resizePreview(handle, { x: 0, y: 0, width: Number(previewSize.width), height: Number(previewSize.height) }, delta);
+}
 
 function wheel(event: WheelEvent) {
     if (!imageSize.value || drag) return;
@@ -86,7 +144,7 @@ function wheel(event: WheelEvent) {
 }
 
 function beginDrag(event: PointerEvent, key?: SliceKey) {
-    if (event.button !== 0 || !imageSize.value || loading.value || (key && validation.value)) return;
+    if (event.button !== 0 || !imageSize.value || loading.value || drag || previewResize || (key && validation.value)) return;
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
     target.setPointerCapture(event.pointerId);
@@ -186,6 +244,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
     disposed = true;
     endDrag();
+    endPreviewResize();
     observer?.disconnect();
     app?.destroy({ removeView: true }, { children: true });
     lease?.release();
@@ -214,8 +273,16 @@ onBeforeUnmount(() => {
       </section>
       <section>
         <div class="slice-toolbar"><strong>拉伸预览</strong><span>仅用于预览</span></div>
-        <div ref="previewHost" class="slice-viewport" data-slice-preview aria-label="九宫格拉伸预览" />
-        <p class="slice-help">预览宽高不会修改节点尺寸</p>
+        <div ref="previewHost" class="slice-viewport" data-slice-preview aria-label="九宫格拉伸预览" @pointermove="movePreviewResize" @pointerup="endPreviewResize($event)" @pointercancel="endPreviewResize($event, true)" @lostpointercapture="endPreviewResize($event)">
+          <div v-if="previewFrame && !loading && !error && !validation" class="slice-preview-frame" data-slice-preview-frame
+            :style="{ left: `${previewFrame.x}px`, top: `${previewFrame.y}px`, width: `${previewFrame.width}px`, height: `${previewFrame.height}px` }">
+            <button v-for="(label, handle) in previewHandles" :key="handle" type="button" class="slice-preview-handle" :class="`slice-resize-${handle}`"
+              :data-slice-preview-handle="handle" :aria-label="`从${label}调整预览尺寸`" :title="`从${label}调整预览尺寸`"
+              :style="{ left: handle.includes('w') ? '0%' : handle.includes('e') ? '100%' : '50%', top: handle.includes('n') ? '0%' : handle.includes('s') ? '100%' : '50%' }"
+              @pointerdown="beginPreviewResize($event, handle)" @keydown="nudgePreview($event, handle)" />
+          </div>
+        </div>
+        <p class="slice-help">拖动边框手柄调整预览宽高 · 不修改节点尺寸</p>
         <div class="slice-inputs slice-preview-size">
           <label>宽<input v-model="previewSize.width" data-slice-preview-width aria-label="预览宽度" type="number" step="any" min="0" :disabled="loading || !!error" /></label>
           <label>高<input v-model="previewSize.height" data-slice-preview-height aria-label="预览高度" type="number" step="any" min="0" :disabled="loading || !!error" /></label>

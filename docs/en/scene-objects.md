@@ -356,7 +356,7 @@ Use for button backgrounds, dialogs, bubbles, and card backgrounds.
 
 In the Editor, select one NineImage and open the slice editor from the Inspector. Drag the four guides or enter left, right, top, and bottom borders. Use the wheel to zoom around the pointer, drag elsewhere to pan, or choose Fit / 100%. Borders use texture logical units; dragging rounds to integers, numeric input accepts fractions, and borders must be non-negative and cannot cross.
 
-The live stretch preview starts at `320 × 180`; its editable width and height do not change the node. Apply commits changed borders as one Undo / Redo operation using the current save settings. Cancel, Close, or Escape discards drafts. The editor is unavailable when the texture is missing or texture / border props have bindings. Changing the document, selection, or target data closes the dialog; reopen it to continue editing.
+The live stretch preview starts at `320 × 180`. Drag its eight edge and corner handles or enter width and height to check stretching without changing the node. Arrow keys also adjust a focused handle. Zoom stays fixed during dragging, then the preview fits its area again on release. Apply commits changed borders as one Undo / Redo operation using the current save settings. Cancel, Close, or Escape discards drafts. The editor is unavailable when the texture is missing or texture / border props have bindings. Changing the document, selection, or target data closes the dialog; reopen it to continue editing.
 
 Prefer one material Scene per nine-slice PNG, with `texture` and the four slice parameters defined there. Buttons, panels, and dialogs that share the image reference this Scene instead of repeating its configuration.
 

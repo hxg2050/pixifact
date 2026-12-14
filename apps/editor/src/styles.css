@@ -660,6 +660,30 @@ summary:focus-visible,
 .slice-topHeight span { right: 4px; bottom: 9px; }
 .slice-bottomHeight span { left: 4px; top: 9px; }
 
+.slice-preview-frame {
+    position: absolute;
+    outline: 1px solid var(--focus);
+    pointer-events: none;
+}
+
+.slice-preview-handle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    border: 1px solid var(--focus);
+    border-radius: 1px;
+    background: var(--canvas);
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    touch-action: none;
+}
+
+.slice-resize-n, .slice-resize-s { cursor: ns-resize; }
+.slice-resize-e, .slice-resize-w { cursor: ew-resize; }
+.slice-resize-nw, .slice-resize-se { cursor: nwse-resize; }
+.slice-resize-ne, .slice-resize-sw { cursor: nesw-resize; }
+
 .nineimage-slice-dialog .slice-help {
     margin: 9px 0 12px;
     font-size: 11px;
