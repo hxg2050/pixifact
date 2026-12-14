@@ -34,12 +34,15 @@ Changeset、七包 manifest/changelog、模板依赖、lockfile、发布记录�
 - 官方 npm registry 当前 `pixifact` 为 `0.21.1`，TapTap 包返回 404；本地 npm 认证返回 401。
 - 七包版本和 peer 范围、CLI 和模板内部依赖均已更新；`bun install --frozen-lockfile --dry-run` 通过。
 - Git 使用系统代理可访问 GitHub，远端 main 为 `c4b20fa`，尚无 `v0.22.0` tag。
+- 发布提交 `2509d08` 和 `v0.22.0` 已推送；workflow `49318594684` 的 32 个测试文件 / 471 项测试、类型检查、全部构建、七包内容和仓库外安装矩阵全部通过。
+- CI 已发布 `pixifact`、微信与抖音三个包的 `0.22.0`，随后 TapTap 首发因 `ENEEDAUTH` 中断；Three、CLI、脚手架尚待同一 workflow 重跑。
+- TapTap 首发 tarball 已准备于 `.pixifact/release-v0.22.0/pixifact-platform-taptap-0.22.0.tgz`，SHA-1 `4dbc552f6cbc02a82168fea35e1d8a285e38eb4e` 与 CI 完全一致。
 
 ## Progress
 
 - [x] 核对当前版本和待发布功能。
 - [x] 生成并审阅版本改动。
-- [ ] 提交并推送 tag，确认 CI 检查。
+- [x] 提交并推送 tag，确认 CI 检查。
 - [ ] 完成 TapTap 首发与七包发布。
 - [ ] 创建 GitHub Release，更新发布记录。
 
@@ -54,10 +57,13 @@ Last updated: 2026-12-14
 Done:
 - 发布内容和 `0.22.0` 目标已确认。
 - 七包版本、依赖、changelog 和 lockfile 已生成并审阅。
+- 已推送 tag，CI 完整验证通过；三个已有包发布成功，TapTap 首发 tarball 与 CI 摘要一致。
 
 Current State:
-- 版本准备完成，使用系统代理连接 GitHub；已有 Git 凭据可用于 GitHub API，未安装 gh。
+- CI 发布被新包首次账号认证阻塞；`npm login --auth-type=web` 已在终端 session `91616` 等待认证。GitHub API 可使用现有 Git 凭据和系统代理。
 
 Next:
-1. 提交并推送 main/tag。
-2. 跟进 CI 和 npm 首发认证。
+1. 用户完成 npm 网页认证后，确认 `npm whoami`，发布上述与 CI 一致的 TapTap tarball。
+2. 等待 registry 可见新包，重跑 workflow `49318594684` 的失败 job，完成剩余包发布；不要重建 tag 或再次升版。
+3. 核对七包目标版本与 latest，创建中文 GitHub Release，更新本计划、发布文档和中英文 README 的 TapTap 状态。
+4. 配置 TapTap Trusted Publisher 属于新增持续发布权限，展示准确仓库/workflow 配置并获得用户确认后再提交；本次首发不代表 OIDC 已验证。
