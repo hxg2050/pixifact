@@ -1,6 +1,6 @@
 {
   "name": "@pixifact/platform-taptap",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "description": "Pixifact TapTap H5 小游戏平台入口。",
   "type": "module",
   "main": "./dist/index.js",
@@ -27,7 +27,7 @@
     "build": "bun ../pixifact/scripts/clean-dist.mjs dist && bunx --no-install tsc -p tsconfig.build.json && bun ../pixifact/scripts/fix-dist-esm-imports.mjs dist"
   },
   "peerDependencies": {
-    "pixifact": ">=0.22.0 <1",
+    "pixifact": ">=0.22.1 <1",
     "pixi.js": ">=8.3.0"
   },
   "publishConfig": {

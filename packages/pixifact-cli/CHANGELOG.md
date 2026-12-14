@@ -1,5 +1,12 @@
 # pixifact-cli
 
+## 0.22.1
+
+### Patch Changes
+
+- Editor 节点列表新增常驻显示／隐藏按钮，隐藏节点的名称和类型使用弱化颜色。每次仅切换点击节点自身的 visible，保持选区、展开和搜索状态；支持撤销／重做，并沿用现有保存流程。Scene 根行和 Slot Outlet 不提供按钮，visible 存在 Prop 绑定时禁用并说明原因。
+- pixifact@0.22.1
+
 ## 0.22.0
 
 ### Minor Changes
