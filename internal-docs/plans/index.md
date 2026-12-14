@@ -29,6 +29,7 @@
 
 | 文档 | 负责什么 |
 | --- | --- |
+| [hierarchy-visibility.md](./hierarchy-visibility.md) | 节点列表单行显示／隐藏、隐藏行差异样式与撤销保存；测试与浏览器验收通过 |
 | [release-v0.22.0.md](./release-v0.22.0.md) | TapTap H5 新包与 NineImage 可视化切片编辑的七包 `0.22.0` 发布；CI、npm 与 GitHub Release 已核验 |
 | [editor-nineimage-slices.md](./editor-nineimage-slices.md) | NineImage 原图切片编辑、可拖拽尺寸的拉伸预览与一次应用；测试与浏览器验收完成 |
 | [three-plugin.md](./three-plugin.md) | 可选 Three.js 插件、共享 WebGL2 渲染、输入、资源与三端出包 |

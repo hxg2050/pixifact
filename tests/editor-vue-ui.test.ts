@@ -1,6 +1,6 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { defineComponent, h, markRaw, ref, watch } from 'vue';
+import { defineComponent, h, markRaw, ref, shallowRef, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Application, Assets, Texture, TextureSource } from 'pixi.js';
 import { NineImage } from 'pixifact/runtime';
@@ -2863,6 +2863,168 @@ describe('Editor Vue UI', () => {
         expect(wrapper.get('[data-binding-source="fillColor"]').text()).toBe('绑定：tone.background');
         expect((wrapper.get('input[data-prop="fillColor"]').element as HTMLInputElement).disabled).toBe(true);
         wrapper.unmount();
+    });
+
+    describe('hierarchy visibility', () => {
+        const hierarchySource = [
+            '<Scene name="Menu">',
+            '  <Group id="panel" width="320" height="180">',
+            '    <Text id="child" text="Child" />',
+            '    <slot name="content" />',
+            '  </Group>',
+            '  <Text id="hidden" text="Hidden" visible="false" />',
+            '  <Button id="button" scene="./Button.scene" />',
+            '  <Text id="bound" text="Bound" visible="{enabled}" />',
+            '</Scene>',
+        ].join('\n');
+
+        async function openHierarchy(autoSave = false) {
+            const api = createApi();
+            api.readScene.mockResolvedValueOnce({
+                path: 'src/scenes/Menu.scene', source: hierarchySource, version: 'sha256:before',
+            });
+            const document = markRaw(await SceneDocument.open('src/scenes/Menu.scene', api, { autoSave }));
+            const activeDocument = shallowRef(document);
+            const revision = ref(0);
+            const onSelect = vi.fn();
+            const onOpenScene = vi.fn();
+            const commands: string[] = [];
+            document.subscribe((event) => {
+                if (event.type !== 'commandApplied') return;
+                revision.value += 1;
+                commands.push(event.command.op);
+            });
+            const wrapper = mount(defineComponent({
+                setup: () => () => h(HierarchyPanel, {
+                    document: activeDocument.value, revision: revision.value, selected: '1:hidden',
+                    selections: ['0:panel', '1:hidden'], onSelect, onOpenScene,
+                }),
+            }));
+            return { api, document, activeDocument, wrapper, onSelect, onOpenScene, commands };
+        }
+
+        it('toggles only the clicked node and restores omitted visibility with one undo', async () => {
+            const { api, document, wrapper, onSelect, onOpenScene, commands } = await openHierarchy();
+            const original = document.source;
+            const panel = () => wrapper.get('button.tree-row[data-locator="0:panel"]');
+            const eye = () => wrapper.get('button[data-visibility-toggle="0:panel"]');
+            expect(eye().attributes('aria-pressed')).toBe('true');
+            expect(eye().attributes('title')).toBe('隐藏 panel');
+            expect(wrapper.find('button button').exists()).toBe(false);
+            await eye().trigger('pointerdown', { button: 0, pointerId: 5 });
+            expect(wrapper.get('.hierarchy-panel').classes()).not.toContain('is-dragging');
+            await eye().trigger('click');
+            await eye().trigger('dblclick');
+            await flushPromises();
+            expect(document.template.children[0]).toMatchObject({
+                props: { visible: false },
+                children: [{ props: { text: 'Child' } }, { kind: 'slotOutlet' }],
+            });
+            expect(document.source).not.toContain('id="child" text="Child" visible=');
+            expect(panel().classes()).toContain('is-hidden');
+            expect(panel().classes()).toContain('selected');
+            expect(wrapper.get('button.tree-row[data-locator="0:panel/0:child"]').classes()).not.toContain('is-hidden');
+            expect(eye().attributes('aria-pressed')).toBe('false');
+            expect(eye().attributes('title')).toBe('显示 panel');
+            expect(onSelect).not.toHaveBeenCalled();
+            expect(onOpenScene).not.toHaveBeenCalled();
+            expect(commands).toEqual(['setNodeProp']);
+            expect(document.syncState).toBe('unsaved');
+            expect(api.writeScene).not.toHaveBeenCalled();
+            await document.undo();
+            await flushPromises();
+            expect(document.source).toBe(original);
+            expect(panel().classes()).not.toContain('is-hidden');
+            expect(document.canUndo).toBe(false);
+            await document.redo();
+            await flushPromises();
+            expect(panel().classes()).toContain('is-hidden');
+            await document.save();
+            expect(api.writeScene).toHaveBeenCalledOnce();
+            expect(api.writeScene).toHaveBeenCalledWith('src/scenes/Menu.scene', document.source, 'sha256:before');
+            wrapper.unmount();
+        });
+
+        it('shows hidden and bound states and excludes root and slot outlets', async () => {
+            const { document, wrapper, onSelect, onOpenScene } = await openHierarchy();
+            expect(wrapper.get('button.tree-row[data-locator="1:hidden"]').classes()).toContain('is-hidden');
+            expect(wrapper.findAll('[data-visibility-toggle]')).toHaveLength(5);
+            expect(wrapper.find('[data-visibility-toggle="__scene__"]').exists()).toBe(false);
+            const bound = wrapper.get<HTMLButtonElement>('button[data-visibility-toggle="3:bound"]');
+            expect(bound.element.disabled).toBe(true);
+            expect(bound.attributes('title')).toContain('visible 已绑定');
+            const original = document.source;
+            await bound.trigger('click');
+            await flushPromises();
+            expect(document.source).toBe(original);
+            expect(document.canUndo).toBe(false);
+            await wrapper.get('button[data-visibility-toggle="2:button"]').trigger('pointerdown', { button: 0, pointerId: 6 });
+            await wrapper.get('button[data-visibility-toggle="2:button"]').trigger('click');
+            await wrapper.get('button[data-visibility-toggle="2:button"]').trigger('dblclick');
+            await flushPromises();
+            expect(document.template.children[2]).toMatchObject({ kind: 'sceneInstance', props: { visible: false } });
+            expect(onSelect).not.toHaveBeenCalled();
+            expect(onOpenScene).not.toHaveBeenCalled();
+            await wrapper.get('button.tree-row[data-locator="1:hidden"]').trigger('pointerdown', { button: 0, pointerId: 7 });
+            expect(wrapper.get('.hierarchy-panel').classes()).toContain('is-dragging');
+            window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 7 }));
+            await flushPromises();
+            expect(wrapper.get('.hierarchy-panel').classes()).not.toContain('is-dragging');
+            await wrapper.get('button[data-visibility-toggle="1:hidden"]').trigger('click');
+            await flushPromises();
+            expect(document.template.children[1]).toMatchObject({ props: { visible: true } });
+            expect(wrapper.get('button.tree-row[data-locator="1:hidden"]').classes()).not.toContain('is-hidden');
+            wrapper.unmount();
+        });
+
+        it('retains search and expansion and refreshes visibility after external commands and document changes', async () => {
+            const { document, activeDocument, wrapper } = await openHierarchy();
+            await wrapper.get('button.tree-row[data-locator="0:panel"] .tree-disclosure').trigger('click');
+            expect(wrapper.find('button.tree-row[data-locator="0:panel/0:child"]').exists()).toBe(false);
+            await wrapper.get('button[data-visibility-toggle="0:panel"]').trigger('click');
+            await flushPromises();
+            expect(wrapper.find('button.tree-row[data-locator="0:panel/0:child"]').exists()).toBe(false);
+            const search = wrapper.get('input[aria-label="搜索节点"]');
+            await search.setValue('child');
+            await wrapper.get('button[data-visibility-toggle="0:panel/0:child"]').trigger('click');
+            await flushPromises();
+            expect((search.element as HTMLInputElement).value).toBe('child');
+            expect(wrapper.get('button.tree-row[data-locator="0:panel/0:child"]').classes()).toContain('is-hidden');
+            await document.commitNodeProp('0:panel/0:child', 'visible', true);
+            await flushPromises();
+            expect(wrapper.get('button.tree-row[data-locator="0:panel/0:child"]').classes()).not.toContain('is-hidden');
+            await search.setValue('');
+            expect(wrapper.find('button.tree-row[data-locator="0:panel/0:child"]').exists()).toBe(false);
+            const replacement = await SceneDocument.open('src/scenes/Menu.scene', createApi());
+            activeDocument.value = markRaw(replacement);
+            await flushPromises();
+            expect(wrapper.find('button[data-visibility-toggle="0:panel"]').exists()).toBe(false);
+            expect(wrapper.get('button[data-visibility-toggle="0:title"]').attributes('aria-pressed')).toBe('true');
+            wrapper.unmount();
+        });
+
+        it.each([500, 409])('keeps one undoable edit when automatic saving fails with %s', async (status) => {
+            const { api, document, wrapper, commands } = await openHierarchy(true);
+            const original = document.source;
+            api.writeScene.mockRejectedValueOnce(Object.assign(new Error('保存失败'), { status }));
+            await wrapper.get('button[data-visibility-toggle="0:panel"]').trigger('click');
+            await flushPromises();
+            expect(document.syncState).toBe(status === 409 ? 'conflict' : 'error');
+            expect(document.dirty).toBe(true);
+            expect(wrapper.get('button.tree-row[data-locator="0:panel"]').classes()).toContain('is-hidden');
+            expect(wrapper.get('.inline-error').text()).toContain('保存失败');
+            expect(commands).toEqual(['setNodeProp']);
+            if (status === 409) await document.saveOverVersion('sha256:disk');
+            else await document.save();
+            expect(document.syncState).toBe('synced');
+            expect(api.writeScene).toHaveBeenCalledTimes(2);
+            expect(commands).toEqual(['setNodeProp']);
+            await document.undo();
+            await flushPromises();
+            expect(document.source).toBe(original);
+            expect(document.canUndo).toBe(false);
+            wrapper.unmount();
+        });
     });
 
     it('adds, duplicates, deletes, and reparents nodes from the hierarchy', async () => {

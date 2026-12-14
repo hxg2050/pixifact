@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ChevronRight, Copy, Plus, Search, Trash2 } from 'lucide-vue-next';
 import {
+    isSceneTemplateBindingValue,
     pixiSceneAddableNodeTypes,
     type PixiSceneNodeType,
     type SceneTemplateNode,
@@ -185,6 +186,12 @@ async function deleteNode() {
         op: 'batch',
         commands: [...roots].reverse().map((entry) => ({ op: 'deleteNode', node: entry.locator })),
     });
+}
+
+async function toggleVisibility(locator: string) {
+    const node = props.document && findSceneTreeEntry(props.document.template.children, locator)?.node;
+    if (!node || node.kind === 'slotOutlet' || isSceneTemplateBindingValue(node.props.visible)) return;
+    await commit({ op: 'setNodeProp', node: locator, prop: 'visible', value: node.props.visible === false });
 }
 
 function prepareContextMenu(event: MouseEvent) {
@@ -484,6 +491,7 @@ watch(() => props.draggedAsset, (asset) => {
               @asset-drop="dropAsset"
               @open-scene="emit('openScene', $event)"
               @select="selectNode"
+              @toggle-visibility="toggleVisibility"
             />
           </ul>
           <p v-if="search.trim() && visibleEntries.length === 0" class="panel-empty compact">没有匹配的节点</p>

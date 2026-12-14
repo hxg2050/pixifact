@@ -10,3 +10,5 @@
 
 项目数据以 compiler `.scene` 文件为 source of truth，Pinia 只保存轻量 UI 状态。
 层级操作直接提交 Compiler Scene Command 并进入 Undo / Redo；默认手动保存，左侧栏设置可开启自动保存。节点通过整行 Pointer Events 拖动，不依赖浏览器原生 Drag and Drop。结构变化由预览层替换 Scene root，不重建 Pixi Application 或 Canvas。
+
+节点行眼睛按钮通过 setNodeProp 切换该行自身的 visible，保持选择并复用现有画布增量更新；隐藏行弱化名称、类型图标和类型文字，不给子树设置透明度。父节点切换不改写后代属性，Prop 绑定的 visible 禁用快捷切换。保存后的设置影响游戏运行。

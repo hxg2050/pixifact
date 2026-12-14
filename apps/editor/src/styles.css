@@ -1322,6 +1322,47 @@ summary:focus-visible,
     cursor: default;
 }
 
+.tree-node-row {
+    position: relative;
+}
+
+.tree-node-row > .tree-row {
+    padding-right: 35px;
+}
+
+.tree-row.is-hidden :is(.tree-label, .tree-icon, small) {
+    color: var(--faint);
+}
+
+.tree-row.is-hidden.selected :is(.tree-label, .tree-icon, small) {
+    color: var(--muted);
+}
+
+.tree-visibility {
+    position: absolute;
+    top: 2px;
+    right: 11px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.tree-visibility:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+}
+
+.hierarchy-panel.is-dragging .tree-visibility,
+.hierarchy-panel.is-asset-dragging .tree-visibility {
+    pointer-events: none;
+}
+
 .hierarchy-panel.is-dragging .tree-row {
     cursor: grabbing;
 }
