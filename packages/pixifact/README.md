@@ -2,7 +2,20 @@
 
 Pixifact 是基于 PixiJS v8、面向 AI 可编辑 `.scene` 工作流的 Scene / UI / 轻场景语义层。
 
-## 安装
+## 创建项目（推荐）
+
+推荐通过 `bun create` 使用 `game` 模板创建新项目：
+
+```bash
+bun create pixifact my-game --template game
+cd my-game
+bun install
+bun run dev
+```
+
+`game` 模板包含基础游戏流程和可替换的基础 UI，默认展示 Button / Panel / Dialog / ProgressBar 的交互。详见 [基础游戏模板](https://github.com/hxg2050/pixifact/blob/main/packages/create-pixifact/templates/game/README.md)。
+
+## 在已有项目中安装
 
 ```bash
 bun add pixifact pixi.js
@@ -55,5 +68,6 @@ pixifact build --mode production
 ## 环境要求
 
 - Bun
+- Git（创建项目时需要）
 - PixiJS v8
 - Vite 8 或更高版本
