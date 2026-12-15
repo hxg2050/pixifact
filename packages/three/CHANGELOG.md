@@ -1,5 +1,9 @@
 # @pixifact/three
 
+## 0.22.2
+
+No changes in this release.
+
 ## 0.22.1
 
 No changes in this release.

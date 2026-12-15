@@ -1,5 +1,11 @@
 # pixifact
 
+## 0.22.2
+
+### Patch Changes
+
+- 主包 README 推荐通过 `bun create pixifact my-game --template game` 创建项目，补充启动步骤、基础游戏模板说明和 Git 环境要求。
+
 ## 0.22.1
 
 No changes in this release.
