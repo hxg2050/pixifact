@@ -14,13 +14,15 @@ Pixifact 的发布清单包含七个 npm 包。
 
 ## 当前发布状态
 
-当前已发布版本为 `0.22.1`：
+当前已发布版本为 `0.22.2`：
 
-- npm packages: 七包 `0.22.1`，`latest` 均为 `0.22.1`
-- git tag: `v0.22.1`，release commit `3e2faa6`
+- npm packages: 七包 `0.22.2`，`latest` 均为 `0.22.2`
+- git tag: `v0.22.2`，release commit `81652ad`
 - changelog sources: [`pixifact`](../../packages/pixifact/CHANGELOG.md)、[`pixifact-cli`](../../packages/pixifact-cli/CHANGELOG.md)、[`create-pixifact`](../../packages/create-pixifact/CHANGELOG.md)、[`@pixifact/three`](../../packages/three/CHANGELOG.md)、[`@pixifact/platform-taptap`](../../packages/platform-taptap/CHANGELOG.md)
 
-本次 [GitHub Release v0.22.1](https://github.com/hxg2050/pixifact/releases/tag/v0.22.1) 新增 Editor 节点列表常驻显示／隐藏按钮和隐藏行弱化样式；只切换点击节点自身的 `visible`，保持选区、展开和搜索，支持撤销／重做与既有保存流程。隐藏状态保存到 `.scene` 并影响正式游戏运行。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/49341794202) 的第二次运行成功，通过 32 个测试文件 / 476 项测试、Editor 类型检查、全部构建、七包内容和仓库外安装矩阵。首次运行在既有 Vite 文件监听测试中未读到配置变更后的分包；本地单独复测与同一 tag 重跑均通过，本次未改动该测试或构建逻辑。七包全部通过 Trusted Publishing 发布，包含 TapTap 首次 OIDC 发布。官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.1`；正式 tarball 的 SHA-1、SHA-512、SRI 和 provenance subject digest 均匹配，来源指向 `3e2faa6`、`v0.22.1` 和本次 workflow，下载产物的 SHA-1 与 CI 发布日志一致。正式 `pixifact-cli` tarball 已确认包含眼睛按钮、切换事件和隐藏行样式。发布后 metadata 和部分 tarball 曾短暂返回旧版本或 404；已等待缓存更新，七包普通下载地址均返回 200。
+本次 [GitHub Release v0.22.2](https://github.com/hxg2050/pixifact/releases/tag/v0.22.2) 为文档补丁版本：npm 主包 README 推荐通过 `bun create pixifact my-game --template game` 创建项目，补充启动步骤、基础游戏模板说明和 Git 环境要求。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/49455609622) 首次运行成功，通过 32 个测试文件 / 476 项测试、Editor 类型检查、全部构建、七包内容检查和仓库外安装矩阵，七包均通过 Trusted Publishing 发布。官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.2`；正式 tarball 的 SHA-1、SHA-512 和 SRI 均匹配，SHA-1 与 CI 发布日志一致，包内版本均为 `0.22.2`，metadata 的 `gitHead` 均为 `81652ad`。主包 tarball 和 registry README 均已包含推荐创建命令。发布后部分 metadata 曾短暂返回旧版本；已等待缓存更新，七包普通查询均返回新版本，正式 tarball 均可下载。
+
+上一版本 [GitHub Release v0.22.1](https://github.com/hxg2050/pixifact/releases/tag/v0.22.1) 新增 Editor 节点列表常驻显示／隐藏按钮和隐藏行弱化样式；只切换点击节点自身的 `visible`，保持选区、展开和搜索，支持撤销／重做与既有保存流程。隐藏状态保存到 `.scene` 并影响正式游戏运行。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/49341794202) 的第二次运行成功，通过 32 个测试文件 / 476 项测试、Editor 类型检查、全部构建、七包内容和仓库外安装矩阵。首次运行在既有 Vite 文件监听测试中未读到配置变更后的分包；本地单独复测与同一 tag 重跑均通过，本次未改动该测试或构建逻辑。七包全部通过 Trusted Publishing 发布，包含 TapTap 首次 OIDC 发布。官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.1`；正式 tarball 的 SHA-1、SHA-512、SRI 和 provenance subject digest 均匹配，来源指向 `3e2faa6`、`v0.22.1` 和本次 workflow，下载产物的 SHA-1 与 CI 发布日志一致。正式 `pixifact-cli` tarball 已确认包含眼睛按钮、切换事件和隐藏行样式。发布后 metadata 和部分 tarball 曾短暂返回旧版本或 404；已等待缓存更新，七包普通下载地址均返回 200。
 
 上一版本 [GitHub Release v0.22.0](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0) 新增 TapTap H5 构建目标、可选平台包与 NineImage 可视化切片编辑，并修复生产构建意外包含开发调试代码的问题。[发布工作流](https://github.com/hxg2050/pixifact/actions/runs/49318594684) 的第二次运行成功，通过 32 个测试文件 / 471 项测试、Editor 类型检查、全部构建、七包内容和仓库外安装矩阵。官方 registry 已确认七包目标版本与 `latest` 均为 `0.22.0`；七个正式 tarball 的 SHA-1、SHA-512 与 SRI 均匹配，原有六包的 provenance subject digest 和来源已核对，指向 `2509d08`、`v0.22.0` 和本次 workflow。部分 npm 产物曾短暂返回 404，已等待至七包均可正常下载。
 

@@ -3,7 +3,7 @@
 状态：活跃
 权威范围：Pixifact npm 发布流程和发布记录目录入口
 上游文档：[../index.md](../index.md)
-下游文档：[./NPM_PUBLISHING.md](./NPM_PUBLISHING.md)、[v0.22.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.1)、[v0.22.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0)、[v0.21.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1)、[v0.21.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.21.0)、[v0.20.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.20.1)、[v0.20.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.20.0)、[v0.19.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.19.0)、[v0.18.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.18.0)、[v0.17.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.17.0)、[v0.16.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.16.0)、[v0.15.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.15.0)、各包 `CHANGELOG.md`
+下游文档：[./NPM_PUBLISHING.md](./NPM_PUBLISHING.md)、[v0.22.2 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.2)、[v0.22.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.1)、[v0.22.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0)、[v0.21.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1)、[v0.21.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.21.0)、[v0.20.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.20.1)、[v0.20.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.20.0)、[v0.19.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.19.0)、[v0.18.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.18.0)、[v0.17.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.17.0)、[v0.16.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.16.0)、[v0.15.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.15.0)、各包 `CHANGELOG.md`
 更新规则：发布流程或版本发布记录变化时更新
 
 ## 当前文档
@@ -16,6 +16,7 @@
 | [create-pixifact CHANGELOG](../../packages/create-pixifact/CHANGELOG.md) | `create-pixifact` 版本记录 |
 | [Three 插件 CHANGELOG](../../packages/three/CHANGELOG.md) | `@pixifact/three` 版本记录 |
 | [TapTap 平台包 CHANGELOG](../../packages/platform-taptap/CHANGELOG.md) | `@pixifact/platform-taptap` 版本记录 |
+| [v0.22.2 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.2) | npm 主包推荐通过 Bun 创建项目并使用 game 模板的文档补丁 |
 | [v0.22.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.1) | Editor 节点列表快捷隐藏／显示、隐藏行样式和 TapTap 首次 OIDC 自动发布 |
 | [v0.22.0 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.22.0) | TapTap H5 平台包首次发布、NineImage 可视化切片编辑和预览尺寸拖拽 |
 | [v0.21.1 发布说明](https://github.com/hxg2050/pixifact/releases/tag/v0.21.1) | Windows 模板命令显式使用 Bun 启动的补丁版本记录 |
